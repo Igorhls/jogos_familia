@@ -45,10 +45,13 @@ export interface HostCallbacks<T extends AnyRoomState> {
 
 export interface TribunalHostController {
   setTheme: (theme: ThemeMode) => void;
+  setTargetRounds: (targetRounds: number) => void;
   addGuest: (name: string, avatar: string) => Promise<{ ok: boolean; error?: string; player?: RoomPlayer }>;
   removePlayer: (playerId: string) => void;
   startRound: (question: TribunalQuestion) => Promise<{ ok: boolean; error?: string }>;
   revealResults: () => Promise<{ ok: boolean; error?: string }>;
+  finishGame: () => void;
+  newMatch: () => void;
   backToLobby: () => void;
   destroy: () => void;
 }
@@ -58,6 +61,7 @@ export interface PistasHostController {
   setMode: (mode: PistasMode) => void;
   setPresenterName: (name: string) => void;
   setPointValues: (pointValues: [number, number, number]) => void;
+  setTargetPoints: (targetPoints: number) => void;
   addGuest: (name: string, avatar: string) => Promise<{ ok: boolean; error?: string; player?: RoomPlayer }>;
   removePlayer: (playerId: string) => void;
   startRound: (params: {
@@ -76,6 +80,8 @@ export interface PistasHostController {
   }) => void;
   adjustPoints: (playerId: string, delta: number) => void;
   resetScores: () => void;
+  finishGame: () => void;
+  newMatch: () => void;
   backToLobby: () => void;
   destroy: () => void;
 }
@@ -331,6 +337,10 @@ export function createTribunalHost(
         room.theme = theme;
         host.broadcastState();
       },
+      setTargetRounds: (targetRounds) => {
+        room.targetRounds = Math.max(0, Math.min(100, Math.floor(Number(targetRounds) || 0)));
+        host.broadcastState();
+      },
       addGuest: async (name, avatar) => {
         const res = applyAddGuest(room, name, avatar);
         if (res.ok) host.broadcastState();
@@ -360,10 +370,36 @@ export function createTribunalHost(
         return { ok: true };
       },
       revealResults: async () => {
-        room.lastResults = buildTribunalResults(room);
+        const res = buildTribunalResults(room);
+        room.lastResults = res;
         room.phase = 'results';
+        if (!Array.isArray(room.history)) room.history = [];
+        const voteCounts: Record<string, number> = {};
+        for (const entry of res.ranking) {
+          voteCounts[entry.player.id] = entry.votes;
+        }
+        room.history = room.history.filter((h) => h.roundNumber !== room.roundNumber);
+        room.history.push({
+          roundNumber: room.roundNumber,
+          questionText: room.currentQuestion?.text || `Rodada ${room.roundNumber}`,
+          winnerIds: res.winners.map((w) => w.id),
+          voteCounts,
+        });
         host.broadcastState();
         return { ok: true };
+      },
+      finishGame: () => {
+        room.phase = 'finished';
+        host.broadcastState();
+      },
+      newMatch: () => {
+        room.roundNumber = 0;
+        room.votes = {};
+        room.lastResults = null;
+        room.currentQuestion = null;
+        room.history = [];
+        room.phase = 'lobby';
+        host.broadcastState();
       },
       backToLobby: () => {
         room.phase = 'lobby';
@@ -420,6 +456,9 @@ export function createTribunalHost(
     setTheme: (theme) => {
       if (roomCode) socket.emit('host:set_theme', { code: roomCode, theme });
     },
+    setTargetRounds: (targetRounds) => {
+      if (roomCode) socket.emit('host:set_target_rounds', { code: roomCode, targetRounds });
+    },
     addGuest: (name, avatar) =>
       new Promise((resolve) => {
         socket.emit('host:add_guest', { code: roomCode, name, avatar }, resolve);
@@ -435,6 +474,12 @@ export function createTribunalHost(
       new Promise((resolve) => {
         socket.emit('host:reveal_results', { code: roomCode }, resolve);
       }),
+    finishGame: () => {
+      if (roomCode) socket.emit('host:finish_game', { code: roomCode });
+    },
+    newMatch: () => {
+      if (roomCode) socket.emit('host:new_match', { code: roomCode });
+    },
     backToLobby: () => {
       if (roomCode) socket.emit('host:back_to_lobby', { code: roomCode });
     },
@@ -477,6 +522,10 @@ export function createPistasHost(
       },
       setPointValues: (pointValues) => {
         room.pointValues = pointValues.map((v) => Math.max(1, Number(v) || 1)) as [number, number, number];
+        host.broadcastState();
+      },
+      setTargetPoints: (targetPoints) => {
+        room.targetPoints = Math.max(0, Math.min(1000, Math.floor(Number(targetPoints) || 0)));
         host.broadcastState();
       },
       addGuest: async (name, avatar) => {
@@ -570,6 +619,24 @@ export function createPistasHost(
         room.roundWinner = null;
         host.broadcastState();
       },
+      finishGame: () => {
+        room.phase = 'finished';
+        room.pendingGuess = null;
+        host.broadcastState();
+      },
+      newMatch: () => {
+        for (const p of room.players) p.points = 0;
+        room.roundNumber = 0;
+        room.step = 0;
+        room.turnIndex = 0;
+        room.roundStartTurnIndex = 0;
+        room.guesses = [];
+        room.pendingGuess = null;
+        room.roundWinner = null;
+        room.challenge = null;
+        room.phase = 'lobby';
+        host.broadcastState();
+      },
       backToLobby: () => {
         room.phase = 'lobby';
         room.pendingGuess = null;
@@ -643,6 +710,9 @@ export function createPistasHost(
     setPointValues: (pointValues) => {
       if (roomCode) socket.emit('pistas:set_config', { code: roomCode, pointValues });
     },
+    setTargetPoints: (targetPoints) => {
+      if (roomCode) socket.emit('pistas:set_config', { code: roomCode, targetPoints });
+    },
     addGuest: (name, avatar) =>
       new Promise((resolve) => {
         socket.emit('host:add_guest', { code: roomCode, name, avatar }, resolve);
@@ -671,6 +741,12 @@ export function createPistasHost(
     },
     resetScores: () => {
       if (roomCode) socket.emit('pistas:reset_scores', { code: roomCode });
+    },
+    finishGame: () => {
+      if (roomCode) socket.emit('pistas:finish_game', { code: roomCode });
+    },
+    newMatch: () => {
+      if (roomCode) socket.emit('pistas:new_match', { code: roomCode });
     },
     backToLobby: () => {
       if (roomCode) socket.emit('host:back_to_lobby', { code: roomCode });

@@ -52,18 +52,27 @@ export interface TribunalResults {
   votePairs: VotePair[];
 }
 
+export interface TribunalStanding {
+  player: { id: string; name: string; avatar: string; isGuest?: boolean };
+  wins: number;
+  totalVotesReceived: number;
+  titles: string[];
+}
+
 export interface TribunalRoomState {
   gameType: 'tribunal';
   code: string;
   theme: ThemeMode;
-  phase: 'lobby' | 'voting' | 'results';
+  phase: 'lobby' | 'voting' | 'results' | 'finished';
   roundNumber: number;
+  targetRounds: number; // 0 = livre/infinito
   currentQuestion: TribunalQuestion | null;
   players: RoomPlayer[];
   votedPlayerIds: string[];
   totalVoters: number;
   totalVoted: number;
   results: TribunalResults | null;
+  standings: TribunalStanding[];
 }
 
 export interface PistasGuess {
@@ -93,10 +102,11 @@ export interface PistasRoomState {
   mode: PistasMode;
   presenterName: string;
   controllerConnected: boolean;
-  phase: 'lobby' | 'playing';
+  phase: 'lobby' | 'playing' | 'finished';
   roundNumber: number;
   step: 0 | 1 | 2 | 3 | 4;
   pointValues: [number, number, number];
+  targetPoints: number; // 0 = livre/infinito
   turnIndex: number;
   currentTurnPlayerId: string | null;
   pendingGuess: PistasGuess | null;
@@ -114,12 +124,15 @@ export interface PistasRoomState {
 export type ControllerAction =
   | { type: 'set_presenter_name'; name: string }
   | { type: 'set_mode'; mode: PistasMode }
+  | { type: 'set_target_points'; targetPoints: number }
   | { type: 'add_guest'; name: string; avatar: string }
   | { type: 'remove_player'; playerId: string }
   | { type: 'start_game' }
   | { type: 'next_step' }
   | { type: 'prev_step' }
   | { type: 'next_round' }
+  | { type: 'finish_game' }
+  | { type: 'new_match' }
   | { type: 'award_player'; playerId?: string; points?: number; via?: 'voice' | 'phone'; guessId?: string }
   | { type: 'mark_wrong'; advanceClue: boolean }
   | { type: 'set_turn'; playerId: string }

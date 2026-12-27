@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   Database,
+  Flag,
   Mic,
   Minus,
   Plus,
@@ -39,6 +40,7 @@ import { createPistasHost, type PistasHostController } from '../services/roomCli
 import { sound } from '../utils/sounds';
 import { fireCelebration } from '../utils/confetti';
 import { PistasManagerModal } from './PistasManagerModal';
+import { GamePodium } from './GamePodium';
 
 interface Props {
   theme: ThemeMode;
@@ -214,10 +216,35 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
 
   const step = room?.step ?? 0;
   const pointValues = room?.pointValues ?? [10, 6, 3];
+  const targetPoints = room?.targetPoints ?? 50;
   const currentTurnPlayer = useMemo(() => {
     if (!room || !room.currentTurnPlayerId) return null;
     return room.players.find((p) => p.id === room.currentTurnPlayerId) || null;
   }, [room]);
+
+  const championReached = useMemo(() => {
+    if (!room || targetPoints <= 0) return null;
+    const leaders = [...room.players]
+      .filter((p) => (p.points || 0) >= targetPoints)
+      .sort((a, b) => (b.points || 0) - (a.points || 0));
+    return leaders[0] || null;
+  }, [room, targetPoints]);
+
+  const handleFinishGame = useCallback(() => {
+    if (!hostRef.current) return;
+    hostRef.current.finishGame();
+    sound.winner();
+    fireCelebration(themeRef.current);
+    setTimeout(() => fireCelebration(themeRef.current), 450);
+  }, []);
+
+  const handleNewMatch = useCallback(() => {
+    if (!hostRef.current) return;
+    setDeckOrder(shuffleIds(pistas));
+    setRoundIdx(0);
+    hostRef.current.newMatch();
+    sound.click();
+  }, [pistas]);
 
   const currentPointsValue = useMemo(() => {
     if (step === 1) return pointValues[0];
@@ -238,10 +265,12 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
         sound.correct();
         fireCelebration(themeRef.current);
       }
+    } else if (championReached) {
+      handleFinishGame();
     } else {
       startRoundAtIndex(roundIdx + 1, true);
     }
-  }, [room, step, roundIdx, startRoundAtIndex]);
+  }, [room, step, roundIdx, startRoundAtIndex, championReached, handleFinishGame]);
 
   const handlePrevStep = useCallback(() => {
     if (!room || !hostRef.current || room.phase !== 'playing') return;
@@ -287,6 +316,16 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
       case 'set_mode':
         hostRef.current.setMode(action.mode);
         sound.click();
+        break;
+      case 'set_target_points':
+        hostRef.current.setTargetPoints(action.targetPoints);
+        sound.click();
+        break;
+      case 'finish_game':
+        handleFinishGame();
+        break;
+      case 'new_match':
+        handleNewMatch();
         break;
       case 'add_guest':
         hostRef.current.addGuest(action.name, action.avatar).then((res) => {
@@ -464,6 +503,12 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
   const updatePointValues = (nextPoints: [number, number, number]) => {
     if (!room || !hostRef.current) return;
     hostRef.current.setPointValues(nextPoints);
+  };
+
+  const updateTargetPoints = (value: number) => {
+    if (!room || !hostRef.current) return;
+    hostRef.current.setTargetPoints(value);
+    sound.click();
   };
 
   const handleBackToLobby = () => {
@@ -774,6 +819,36 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                 </div>
               )}
 
+              {/* TARGET POINTS (META PARA VENCER) */}
+              <div className="goal-config-bar">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800 }}>
+                  <Flag size={18} color="var(--accent-gold)" />
+                  <span style={{ color: 'var(--accent-gold)' }}>Meta para vencer o jogo:</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {[30, 50, 80, 100, 0].map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`btn btn-mini ${targetPoints === val ? 'btn-gold' : 'btn-ghost'}`}
+                      onClick={() => updateTargetPoints(val)}
+                    >
+                      {val === 0 ? '∞ Livre' : `${val} pts`}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    className="text-input"
+                    style={{ width: 76, padding: '6px 8px', fontSize: '0.92rem', textAlign: 'center' }}
+                    value={targetPoints}
+                    onChange={(e) => hostRef.current?.setTargetPoints(Math.max(0, Number(e.target.value) || 0))}
+                    title="Meta personalizada de pontos (0 = livre)"
+                  />
+                </div>
+              </div>
+
               {/* ADD GROUP / PARTICIPANT FORM */}
               <form
                 onSubmit={(e) => {
@@ -930,6 +1005,33 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
     );
   }
 
+  // ==================== PHASE 3: FINISHED (PODIUM) ====================
+  if (room.phase === 'finished') {
+    const sortedEntries = [...room.players]
+      .sort((a, b) => (b.points || 0) - (a.points || 0) || a.name.localeCompare(b.name))
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        avatar: p.avatar,
+        score: p.points || 0,
+        scoreLabel: `${p.points || 0} pts`,
+      }));
+
+    return (
+      <GamePodium
+        title="Grande Campeão das 3 Pistas"
+        subtitle={
+          targetPoints > 0
+            ? `Partida encerrada · Meta de ${targetPoints} pontos · ${room.roundNumber} rodadas jogadas`
+            : `Partida encerrada após ${room.roundNumber} rodadas!`
+        }
+        entries={sortedEntries}
+        onNewMatch={handleNewMatch}
+        onBackToLobby={handleBackToLobby}
+      />
+    );
+  }
+
   // ==================== PHASE 2: PLAYING STAGE (PROJECTOR) ====================
   const isOnline = room.mode === 'online';
   const currentChallenge = room.challenge;
@@ -946,6 +1048,8 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
       ? 'Revelar 3ª Pista'
       : step === 3
       ? 'Revelar Resposta!'
+      : championReached
+      ? '🏆 Ver Pódio do Campeão!'
       : 'Próxima Rodada';
 
   return (
@@ -992,6 +1096,9 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
             </button>
             <button className="btn btn-ghost btn-mini" onClick={() => setShowManager(true)}>
               <Database size={15} /> Pistas
+            </button>
+            <button className="btn btn-ghost btn-mini" onClick={handleFinishGame} title="Encerrar jogo e mostrar Pódio Final">
+              <Flag size={15} /> Pódio
             </button>
             <button className="btn btn-ghost btn-mini" onClick={handleBackToLobby}>
               <Users size={15} /> Lobby
@@ -1231,6 +1338,21 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                     😅 Ninguém acertou desta vez! Vamos para a próxima rodada!
                   </div>
                 )}
+                {championReached && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      padding: '10px 18px',
+                      borderRadius: 14,
+                      background: 'rgba(0,0,0,0.22)',
+                      fontWeight: 800,
+                      fontSize: '1.25rem',
+                    }}
+                  >
+                    🏆 META DE {targetPoints} PONTOS ATINGIDA POR {championReached.avatar}{' '}
+                    {championReached.name.toUpperCase()}!
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1289,6 +1411,12 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
             </button>
           </div>
         </div>
+
+        {targetPoints > 0 && (
+          <div className="goal-sidebar-pill">
+            <Flag size={15} /> Meta para vencer: <strong>{targetPoints} pts</strong>
+          </div>
+        )}
 
         {showPointConfig && (
           <div
@@ -1354,8 +1482,22 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                       {p.name}
                     </span>
                   </div>
-                  <span className="team-points">{pts}</span>
+                  <span className="team-points">
+                    {pts}
+                    {targetPoints > 0 && (
+                      <span style={{ fontSize: '0.88rem', opacity: 0.65, fontWeight: 700 }}>/{targetPoints}</span>
+                    )}
+                  </span>
                 </div>
+
+                {targetPoints > 0 && (
+                  <div className="mini-goal-track">
+                    <div
+                      className="mini-goal-fill"
+                      style={{ width: `${Math.min(100, Math.round((pts / targetPoints) * 100))}%` }}
+                    />
+                  </div>
+                )}
 
                 {isCurrentTurn && (
                   <div

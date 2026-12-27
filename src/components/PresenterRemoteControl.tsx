@@ -5,11 +5,13 @@ import {
   Check,
   CheckCircle2,
   Eye,
+  Flag,
   Lock,
   LogOut,
   Mic,
   Plus,
   RefreshCw,
+  RotateCcw,
   Smartphone,
   Sparkles,
   Trash2,
@@ -387,6 +389,22 @@ export const PresenterRemoteControl: React.FC<Props> = ({ initialRoomCode = '' }
                 </div>
 
                 <div>
+                  <label className="field-label">Meta de Pontos para Vencer</label>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {[30, 50, 80, 100, 0].map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`btn btn-mini ${room.targetPoints === val ? 'btn-gold' : 'btn-ghost'}`}
+                        onClick={() => dispatch({ type: 'set_target_points', targetPoints: val })}
+                      >
+                        {val === 0 ? '∞ Livre' : `${val} pts`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
                   <label className="field-label">
                     Participantes / Grupos ({room.players.length})
                   </label>
@@ -464,6 +482,48 @@ export const PresenterRemoteControl: React.FC<Props> = ({ initialRoomCode = '' }
                   style={{ width: '100%' }}
                 >
                   ▶️ COMEÇAR JOGO NA TV!
+                </button>
+              </div>
+            ) : room.phase === 'finished' ? (
+              /* TAB 1 — FINISHED (PODIUM ON TV) */
+              <div className="mobile-card" style={{ display: 'flex', flexDirection: 'column', gap: 14, textAlign: 'center' }}>
+                <div style={{ fontSize: '3.2rem' }}>🏆</div>
+                <h2 className="mobile-title">Fim de Jogo!</h2>
+                <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+                  O Pódio do Campeão está sendo exibido na TV!
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, textAlign: 'left' }}>
+                  {[...room.players]
+                    .sort((a, b) => (b.points || 0) - (a.points || 0))
+                    .map((p, idx) => (
+                      <div
+                        key={p.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          padding: '10px 12px',
+                          borderRadius: 12,
+                          background: idx === 0 ? 'rgba(255,209,59,0.2)' : 'rgba(255,255,255,0.06)',
+                          border: idx === 0 ? '1px solid var(--accent-gold)' : '1px solid var(--border)',
+                          fontWeight: 800,
+                        }}
+                      >
+                        <span>
+                          {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}º`} {p.avatar} {p.name}
+                        </span>
+                        <span style={{ color: 'var(--accent-gold)' }}>{p.points || 0} pts</span>
+                      </div>
+                    ))}
+                </div>
+                <button
+                  className="btn btn-gold btn-xl"
+                  onClick={() => dispatch({ type: 'new_match' })}
+                  style={{ width: '100%' }}
+                >
+                  <RotateCcw size={20} /> Nova Partida (Zerar)
+                </button>
+                <button className="btn btn-ghost" onClick={() => dispatch({ type: 'back_to_lobby' })}>
+                  <Users size={18} /> Voltar ao Lobby
                 </button>
               </div>
             ) : (
@@ -644,6 +704,14 @@ export const PresenterRemoteControl: React.FC<Props> = ({ initialRoomCode = '' }
                         </button>
                       </div>
                     </>
+                  ) : room.targetPoints > 0 && room.players.some((p) => (p.points || 0) >= room.targetPoints) ? (
+                    <button
+                      className="btn btn-gold btn-xl pulse-glow"
+                      style={{ width: '100%' }}
+                      onClick={() => dispatch({ type: 'finish_game' })}
+                    >
+                      🏆 VER PÓDIO DO CAMPEÃO NA TV!
+                    </button>
                   ) : (
                     <button
                       className="btn btn-gold btn-xl pulse-glow"
@@ -654,12 +722,15 @@ export const PresenterRemoteControl: React.FC<Props> = ({ initialRoomCode = '' }
                     </button>
                   )}
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
                     <button className="btn btn-ghost btn-mini" onClick={() => dispatch({ type: 'prev_step' })}>
-                      <ArrowLeft size={15} /> Voltar etapa
+                      <ArrowLeft size={15} /> Voltar
+                    </button>
+                    <button className="btn btn-ghost btn-mini" onClick={() => dispatch({ type: 'finish_game' })}>
+                      <Flag size={15} /> Encerrar / Pódio
                     </button>
                     <button className="btn btn-ghost btn-mini" onClick={() => dispatch({ type: 'back_to_lobby' })}>
-                      <Users size={15} /> Voltar ao Lobby
+                      <Users size={15} /> Lobby
                     </button>
                   </div>
                 </div>

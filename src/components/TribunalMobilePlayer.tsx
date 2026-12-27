@@ -421,6 +421,47 @@ const PistasMobileContent: React.FC<PistasMobileProps> = ({
     );
   }
 
+  if (room.phase === 'finished') {
+    const finalBoard = [...room.players].sort((a, b) => (b.points || 0) - (a.points || 0));
+    const topPts = finalBoard[0]?.points || 0;
+    const champions = finalBoard.filter((p) => (p.points || 0) === topPts);
+    const iAmChamp = champions.some((c) => c.id === player.id);
+
+    return (
+      <div className="mobile-card" style={{ display: 'flex', flexDirection: 'column', gap: 14, textAlign: 'center' }}>
+        <div style={{ fontSize: '3.6rem' }}>{iAmChamp ? '👑🏆👑' : '🏆'}</div>
+        <h1 className="mobile-title">{iAmChamp ? 'VOCÊ É CAMPEÃO!' : 'Fim de Jogo!'}</h1>
+        <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.65rem', color: 'var(--accent-gold)' }}>
+          {champions.map((c) => `${c.avatar} ${c.name}`).join(' & ')}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, textAlign: 'left', marginTop: 6 }}>
+          {finalBoard.map((p, idx) => (
+            <div
+              key={p.id}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: idx === 0 ? 'rgba(255,209,59,0.2)' : 'rgba(255,255,255,0.06)',
+                border: idx === 0 ? '1px solid var(--accent-gold)' : '1px solid var(--border)',
+                fontWeight: p.id === player.id || idx === 0 ? 800 : 600,
+              }}
+            >
+              <span>
+                {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}º`} {p.avatar} {p.name}
+              </span>
+              <span style={{ color: 'var(--accent-gold)' }}>{p.points || 0} pts</span>
+            </div>
+          ))}
+        </div>
+        <div style={{ color: 'var(--text-muted)', fontSize: '0.94rem' }}>
+          Olhe o pódio completo na TV 📺
+        </div>
+      </div>
+    );
+  }
+
   const currentPts =
     room.step === 1 ? room.pointValues[0] : room.step === 2 ? room.pointValues[1] : room.pointValues[2];
 
@@ -897,6 +938,53 @@ const TribunalMobileContent: React.FC<TribunalMobileProps> = ({
             </div>
           </>
         )}
+      </div>
+    );
+  }
+
+  // Finished Podium
+  if (room.phase === 'finished') {
+    const standings = room.standings || [];
+    const topWins = standings[0]?.wins || 0;
+    const champs = topWins > 0 ? standings.filter((s) => s.wins === topWins) : standings.slice(0, 1);
+
+    return (
+      <div className="mobile-card" style={{ display: 'flex', flexDirection: 'column', gap: 14, textAlign: 'center' }}>
+        <div style={{ fontSize: '3.6rem' }}>👑🏆👑</div>
+        <h1 className="mobile-title">Pódio do Tribunal!</h1>
+        {champs.length > 0 && (
+          <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.65rem', color: 'var(--accent-gold)' }}>
+            {champs.map((c) => `${c.player.avatar} ${c.player.name}`).join(' & ')}
+          </div>
+        )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, textAlign: 'left', marginTop: 4 }}>
+          {standings.map((s, idx) => (
+            <div
+              key={s.player.id}
+              style={{
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: idx === 0 ? 'rgba(255,209,59,0.2)' : 'rgba(255,255,255,0.06)',
+                border: idx === 0 ? '1px solid var(--accent-gold)' : '1px solid var(--border)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
+                <span>
+                  {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}º`} {s.player.avatar}{' '}
+                  {s.player.name}
+                </span>
+                <span style={{ color: 'var(--accent-gold)' }}>
+                  {s.wins} {s.wins === 1 ? 'título' : 'títulos'}
+                </span>
+              </div>
+              {s.titles.length > 0 && (
+                <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                  {s.titles.join(' · ')}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
     );
   }

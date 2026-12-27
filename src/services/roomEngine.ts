@@ -10,6 +10,7 @@ import type {
   TribunalQuestion,
   TribunalResults,
   TribunalRoomState,
+  TribunalStanding,
 } from '../types';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -47,12 +48,19 @@ export interface InternalTribunalRoom {
   gameType: 'tribunal';
   code: string;
   theme: ThemeMode;
-  phase: 'lobby' | 'voting' | 'results';
+  phase: 'lobby' | 'voting' | 'results' | 'finished';
   roundNumber: number;
+  targetRounds: number;
   currentQuestion: TribunalQuestion | null;
   players: RoomPlayer[];
   votes: Record<string, string>;
   lastResults: TribunalResults | null;
+  history: Array<{
+    roundNumber: number;
+    questionText: string;
+    winnerIds: string[];
+    voteCounts: Record<string, number>;
+  }>;
 }
 
 export interface InternalPistasRoom {
@@ -62,10 +70,11 @@ export interface InternalPistasRoom {
   mode: PistasMode;
   presenterName: string;
   controllerConnected: boolean;
-  phase: 'lobby' | 'playing';
+  phase: 'lobby' | 'playing' | 'finished';
   roundNumber: number;
   step: 0 | 1 | 2 | 3 | 4;
   pointValues: [number, number, number];
+  targetPoints: number;
   turnIndex: number;
   roundStartTurnIndex: number;
   pendingGuess: PistasGuess | null;
@@ -84,10 +93,12 @@ export function createInternalTribunalRoom(theme: ThemeMode, code = generateRoom
     theme,
     phase: 'lobby',
     roundNumber: 0,
+    targetRounds: 10,
     currentQuestion: null,
     players: [],
     votes: {},
     lastResults: null,
+    history: [],
   };
 }
 
@@ -107,6 +118,7 @@ export function createInternalPistasRoom(
     roundNumber: 0,
     step: 0,
     pointValues: [10, 6, 3],
+    targetPoints: 50,
     turnIndex: 0,
     roundStartTurnIndex: 0,
     pendingGuess: null,
@@ -166,6 +178,41 @@ export function buildTribunalResults(room: InternalTribunalRoom): TribunalResult
   return { totalVotes, winners, ranking, votePairs };
 }
 
+export function buildTribunalStandings(room: InternalTribunalRoom): TribunalStanding[] {
+  const history = Array.isArray(room.history) ? room.history : [];
+  const map = new Map<string, TribunalStanding>();
+
+  for (const p of room.players) {
+    map.set(p.id, {
+      player: { id: p.id, name: p.name, avatar: p.avatar, isGuest: Boolean(p.isGuest) },
+      wins: 0,
+      totalVotesReceived: 0,
+      titles: [],
+    });
+  }
+
+  for (const item of history) {
+    for (const wId of item.winnerIds) {
+      const entry = map.get(wId);
+      if (entry) {
+        entry.wins += 1;
+        entry.titles.push(item.questionText);
+      }
+    }
+    for (const [pId, count] of Object.entries(item.voteCounts || {})) {
+      const entry = map.get(pId);
+      if (entry) entry.totalVotesReceived += count;
+    }
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      b.wins - a.wins ||
+      b.totalVotesReceived - a.totalVotesReceived ||
+      a.player.name.localeCompare(b.player.name)
+  );
+}
+
 export function serializeRoom(room: InternalRoom, forHost = false): AnyRoomState {
   if (room.gameType === 'tribunal') {
     const activeVoters = room.players.filter((p) => !p.isGuest);
@@ -176,12 +223,14 @@ export function serializeRoom(room: InternalRoom, forHost = false): AnyRoomState
       theme: room.theme,
       phase: room.phase,
       roundNumber: room.roundNumber,
+      targetRounds: typeof room.targetRounds === 'number' ? room.targetRounds : 10,
       currentQuestion: room.currentQuestion,
       players: room.players.map((p) => ({ ...p })),
       votedPlayerIds,
       totalVoters: activeVoters.length,
       totalVoted: votedPlayerIds.length,
       results: room.phase === 'results' ? room.lastResults : null,
+      standings: buildTribunalStandings(room),
     };
     return state;
   }
@@ -201,6 +250,7 @@ export function serializeRoom(room: InternalRoom, forHost = false): AnyRoomState
     roundNumber: room.roundNumber,
     step: room.step,
     pointValues: [...room.pointValues] as [number, number, number],
+    targetPoints: typeof room.targetPoints === 'number' ? room.targetPoints : 50,
     turnIndex: safeTurnIdx,
     currentTurnPlayerId: currentTurnPlayer ? currentTurnPlayer.id : null,
     pendingGuess: room.pendingGuess,

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   Database,
+  Flag,
   Gavel,
   Plus,
   Shuffle,
@@ -19,6 +20,7 @@ import { createTribunalHost, type TribunalHostController } from '../services/roo
 import { sound } from '../utils/sounds';
 import { fireCelebration } from '../utils/confetti';
 import { PerguntasManagerModal } from './PerguntasManagerModal';
+import { GamePodium } from './GamePodium';
 
 interface Props {
   theme: ThemeMode;
@@ -181,6 +183,22 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
     if (!room || !hostRef.current) return;
     setRevealingSuspense(false);
     hostRef.current.backToLobby();
+    sound.click();
+  };
+
+  const handleFinishGame = () => {
+    if (!room || !hostRef.current) return;
+    setRevealingSuspense(false);
+    hostRef.current.finishGame();
+    sound.winner();
+    fireCelebration(theme);
+    setTimeout(() => fireCelebration(theme), 450);
+  };
+
+  const handleNewMatch = () => {
+    if (!room || !hostRef.current) return;
+    setUsedIds([]);
+    hostRef.current.newMatch();
     sound.click();
   };
 
@@ -357,6 +375,39 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
               </div>
             )}
 
+            {/* TARGET ROUNDS CONFIG */}
+            <div className="goal-config-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800 }}>
+                <Flag size={18} color="var(--accent-gold)" />
+                <span style={{ color: 'var(--accent-gold)' }}>Rodadas para encerrar e ver o Pódio:</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {[5, 10, 15, 0].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn btn-mini ${room.targetRounds === val ? 'btn-gold' : 'btn-ghost'}`}
+                    onClick={() => {
+                      hostRef.current?.setTargetRounds(val);
+                      sound.click();
+                    }}
+                  >
+                    {val === 0 ? '∞ Livre' : `${val} rodadas`}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  className="text-input"
+                  style={{ width: 70, padding: '6px 8px', fontSize: '0.92rem', textAlign: 'center' }}
+                  value={room.targetRounds}
+                  onChange={(e) => hostRef.current?.setTargetRounds(Math.max(0, Number(e.target.value) || 0))}
+                  title="Quantidade personalizada de rodadas (0 = livre)"
+                />
+              </div>
+            </div>
+
             {room.players.length === 0 ? (
               <div
                 style={{
@@ -484,6 +535,7 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span className="round-badge">
               <Gavel size={20} /> Julgamento #{room.roundNumber}
+              {room.targetRounds > 0 ? ` de ${room.targetRounds}` : ''}
             </span>
             <span className="category-badge">Sala: {room.code}</span>
           </div>
@@ -571,22 +623,52 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
     );
   }
 
+  // ==================== PHASE 4: FINISHED (PODIUM) ====================
+  if (room.phase === 'finished') {
+    const entries = (room.standings || []).map((s) => ({
+      id: s.player.id,
+      name: s.player.name,
+      avatar: s.player.avatar,
+      score: s.wins,
+      scoreLabel: `${s.wins} ${s.wins === 1 ? 'título' : 'títulos'}`,
+      subLabel: `${s.totalVotesReceived} votos no total`,
+      badges: s.titles,
+    }));
+
+    return (
+      <GamePodium
+        title="Grande Campeão da Resenha da Família"
+        subtitle={`Tribunal encerrado após ${room.roundNumber} ${room.roundNumber === 1 ? 'julgamento' : 'julgamentos'}!`}
+        entries={entries}
+        onNewMatch={handleNewMatch}
+        onBackToLobby={handleBackToLobby}
+      />
+    );
+  }
+
   // ==================== PHASE 3: RESULTS REVEAL ====================
   const results = room.results;
   const winnerIds = new Set(results?.winners.map((w) => w.id) || []);
   const isTie = (results?.winners.length || 0) > 1;
+  const reachedTargetRounds = room.targetRounds > 0 && room.roundNumber >= room.targetRounds;
 
   return (
     <section className="glass-panel tribunal-stage">
       <div className="stage-header-row">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span className="round-badge">🏆 Veredito #{room.roundNumber}</span>
+          <span className="round-badge">
+            🏆 Veredito #{room.roundNumber}
+            {room.targetRounds > 0 ? ` de ${room.targetRounds}` : ''}
+          </span>
           <span className="category-badge">{room.currentQuestion?.text}</span>
         </div>
 
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-ghost" onClick={() => setShowManager(true)}>
             <Database size={16} /> Escolher Pergunta
+          </button>
+          <button className="btn btn-ghost" onClick={handleFinishGame} title="Encerrar e exibir o Pódio Final">
+            <Flag size={16} /> Pódio Final
           </button>
           <button className="btn btn-ghost" onClick={handleBackToLobby}>
             <Users size={16} /> Lobby
@@ -662,12 +744,18 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
           <Users size={18} /> Voltar ao Lobby (Entrar mais gente)
         </button>
 
-        <button
-          className="btn btn-gold btn-xl pulse-glow"
-          onClick={() => startRoundWithQuestion(pickNextQuestion())}
-        >
-          Próxima Pergunta <ArrowRight size={22} />
-        </button>
+        {reachedTargetRounds ? (
+          <button className="btn btn-gold btn-xl pulse-glow" onClick={handleFinishGame}>
+            🏆 Ver Pódio Final do Tribunal! <ArrowRight size={22} />
+          </button>
+        ) : (
+          <button
+            className="btn btn-gold btn-xl pulse-glow"
+            onClick={() => startRoundWithQuestion(pickNextQuestion())}
+          >
+            Próxima Pergunta <ArrowRight size={22} />
+          </button>
+        )}
       </div>
 
       {showManager && (

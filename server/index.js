@@ -244,6 +244,38 @@ function buildTribunalResults(room) {
   };
 }
 
+function buildTribunalStandings(room) {
+  const history = Array.isArray(room.history) ? room.history : [];
+  const map = new Map();
+  for (const p of room.players) {
+    map.set(p.id, {
+      player: { id: p.id, name: p.name, avatar: p.avatar, isGuest: Boolean(p.isGuest) },
+      wins: 0,
+      totalVotesReceived: 0,
+      titles: [],
+    });
+  }
+  for (const item of history) {
+    for (const wId of item.winnerIds || []) {
+      const entry = map.get(wId);
+      if (entry) {
+        entry.wins += 1;
+        entry.titles.push(item.questionText);
+      }
+    }
+    for (const [pId, count] of Object.entries(item.voteCounts || {})) {
+      const entry = map.get(pId);
+      if (entry) entry.totalVotesReceived += count;
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      b.wins - a.wins ||
+      b.totalVotesReceived - a.totalVotesReceived ||
+      a.player.name.localeCompare(b.player.name)
+  );
+}
+
 function serializeTribunalRoom(room) {
   const activeVoters = room.players.filter((p) => !p.isGuest);
   const votedPlayerIds = Object.keys(room.votes);
@@ -254,6 +286,7 @@ function serializeTribunalRoom(room) {
     theme: room.theme,
     phase: room.phase,
     roundNumber: room.roundNumber,
+    targetRounds: typeof room.targetRounds === 'number' ? room.targetRounds : 10,
     currentQuestion: room.currentQuestion,
     players: room.players.map((p) => ({
       id: p.id,
@@ -266,6 +299,7 @@ function serializeTribunalRoom(room) {
     totalVoters: activeVoters.length,
     totalVoted: votedPlayerIds.length,
     results: room.phase === 'results' ? room.lastResults : null,
+    standings: buildTribunalStandings(room),
   };
 }
 
@@ -292,6 +326,7 @@ function serializePistasRoom(room, forHost = false) {
     roundNumber: ps.roundNumber,
     step: ps.step, // 0 | 1 | 2 | 3 | 4
     pointValues: ps.pointValues,
+    targetPoints: typeof ps.targetPoints === 'number' ? ps.targetPoints : 50,
     turnIndex: safeTurnIdx,
     currentTurnPlayerId: currentTurnPlayer ? currentTurnPlayer.id : null,
     pendingGuess: ps.pendingGuess,
@@ -343,10 +378,12 @@ io.on('connection', (socket) => {
       theme: theme === 'natal' ? 'natal' : 'auditorio',
       phase: 'lobby',
       roundNumber: 0,
+      targetRounds: 10,
       currentQuestion: null,
       players: [],
       votes: {},
       lastResults: null,
+      history: [],
       createdAt: Date.now(),
     };
     if (socket.data.roomCode && socket.data.roomCode !== code) socket.leave(socket.data.roomCode);
@@ -478,10 +515,47 @@ io.on('connection', (socket) => {
       if (typeof callback === 'function') callback({ ok: false, error: 'Sala não encontrada.' });
       return;
     }
-    room.lastResults = buildTribunalResults(room);
+    const res = buildTribunalResults(room);
+    room.lastResults = res;
     room.phase = 'results';
+    if (!Array.isArray(room.history)) room.history = [];
+    const voteCounts = {};
+    for (const entry of res.ranking) voteCounts[entry.player.id] = entry.votes;
+    room.history = room.history.filter((h) => h.roundNumber !== room.roundNumber);
+    room.history.push({
+      roundNumber: room.roundNumber,
+      questionText: room.currentQuestion?.text || `Rodada ${room.roundNumber}`,
+      winnerIds: res.winners.map((w) => w.id),
+      voteCounts,
+    });
     broadcastRoom(room);
     if (typeof callback === 'function') callback({ ok: true, results: room.lastResults });
+  });
+
+  socket.on('host:set_target_rounds', ({ code, targetRounds }) => {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room || room.gameType !== 'tribunal') return;
+    room.targetRounds = Math.max(0, Math.min(100, Math.floor(Number(targetRounds) || 0)));
+    broadcastRoom(room);
+  });
+
+  socket.on('host:finish_game', ({ code }) => {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room || room.gameType !== 'tribunal') return;
+    room.phase = 'finished';
+    broadcastRoom(room);
+  });
+
+  socket.on('host:new_match', ({ code }) => {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room || room.gameType !== 'tribunal') return;
+    room.roundNumber = 0;
+    room.votes = {};
+    room.lastResults = null;
+    room.currentQuestion = null;
+    room.history = [];
+    room.phase = 'lobby';
+    broadcastRoom(room);
   });
 
   socket.on('host:back_to_lobby', ({ code }) => {
@@ -515,6 +589,7 @@ io.on('connection', (socket) => {
         roundNumber: 0,
         step: 0,
         pointValues: [10, 6, 3],
+        targetPoints: 50,
         turnIndex: 0,
         roundStartTurnIndex: 0,
         pendingGuess: null,
@@ -595,12 +670,39 @@ io.on('connection', (socket) => {
     if (typeof callback === 'function') callback({ ok: true });
   });
 
-  socket.on('pistas:set_config', ({ code, pointValues }) => {
+  socket.on('pistas:set_config', ({ code, pointValues, targetPoints }) => {
     const room = rooms.get(String(code || '').toUpperCase());
     if (!room || room.gameType !== 'pistas') return;
     if (Array.isArray(pointValues) && pointValues.length === 3) {
       room.pistas.pointValues = pointValues.map((v) => Math.max(1, Number(v) || 1));
     }
+    if (typeof targetPoints === 'number') {
+      room.pistas.targetPoints = Math.max(0, Math.min(1000, Math.floor(targetPoints)));
+    }
+    broadcastRoom(room);
+  });
+
+  socket.on('pistas:finish_game', ({ code }) => {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room || room.gameType !== 'pistas') return;
+    room.pistas.phase = 'finished';
+    room.pistas.pendingGuess = null;
+    broadcastRoom(room);
+  });
+
+  socket.on('pistas:new_match', ({ code }) => {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room || room.gameType !== 'pistas') return;
+    for (const p of room.players) p.points = 0;
+    room.pistas.roundNumber = 0;
+    room.pistas.step = 0;
+    room.pistas.turnIndex = 0;
+    room.pistas.roundStartTurnIndex = 0;
+    room.pistas.guesses = [];
+    room.pistas.pendingGuess = null;
+    room.pistas.roundWinner = null;
+    room.pistas.challenge = null;
+    room.pistas.phase = 'lobby';
     broadcastRoom(room);
   });
 

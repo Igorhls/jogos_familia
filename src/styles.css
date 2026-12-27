@@ -860,6 +860,154 @@ body,
   }
 }
 
+/* Goal Config Bar & Progress */
+.goal-config-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: rgba(255, 209, 59, 0.1);
+  border: 1px solid var(--border-glow);
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.goal-sidebar-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 209, 59, 0.16);
+  border: 1px solid var(--border-glow);
+  color: var(--accent-gold);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.mini-goal-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.mini-goal-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-secondary), var(--accent-gold));
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Grand Finale TV Podium */
+.podium-stage {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 30px 34px;
+  gap: 24px;
+  flex: 1;
+}
+
+.podium-columns {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 20px;
+  padding: 20px 10px 6px;
+  flex-wrap: wrap;
+}
+
+.podium-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 190px;
+  max-width: 260px;
+  flex: 1;
+  animation: popIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.podium-col.rank-1 {
+  animation-delay: 0.15s;
+}
+
+.podium-col.rank-2 {
+  animation-delay: 0.05s;
+}
+
+.podium-col.rank-3 {
+  animation-delay: 0.25s;
+}
+
+.podium-crown {
+  font-size: 2.3rem;
+  margin-bottom: -4px;
+  animation: pulseGlow 2s ease-in-out infinite;
+}
+
+.podium-avatar {
+  font-size: 3.4rem;
+  line-height: 1.05;
+  margin-bottom: 6px;
+}
+
+.podium-name {
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.podium-score {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 700;
+  color: var(--accent-gold);
+}
+
+.podium-sub {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.podium-pedestal {
+  margin-top: 12px;
+  width: 100%;
+  border-radius: 20px 20px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-size: 1.8rem;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  box-shadow: var(--shadow-lg);
+}
+
+.podium-col.rank-1 .podium-pedestal {
+  height: 155px;
+  background: linear-gradient(180deg, rgba(255, 209, 59, 0.45), rgba(245, 158, 11, 0.2));
+  border-color: var(--accent-gold);
+}
+
+.podium-col.rank-2 .podium-pedestal {
+  height: 118px;
+  background: linear-gradient(180deg, rgba(226, 232, 240, 0.34), rgba(148, 163, 184, 0.14));
+}
+
+.podium-col.rank-3 .podium-pedestal {
+  height: 92px;
+  background: linear-gradient(180deg, rgba(251, 146, 60, 0.34), rgba(180, 83, 9, 0.16));
+}
+
 /* Answer Reveal Banner */
 .answer-banner {
   margin-top: 8px;
