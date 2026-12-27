@@ -91,6 +91,8 @@ export interface PistasRoomState {
   code: string;
   theme: ThemeMode;
   mode: PistasMode;
+  presenterName: string;
+  controllerConnected: boolean;
   phase: 'lobby' | 'playing';
   roundNumber: number;
   step: 0 | 1 | 2 | 3 | 4;
@@ -108,6 +110,22 @@ export interface PistasRoomState {
   guesses: PistasGuess[];
   roundWinner: PistasRoundWinner | null;
 }
+
+export type ControllerAction =
+  | { type: 'set_presenter_name'; name: string }
+  | { type: 'set_mode'; mode: PistasMode }
+  | { type: 'add_guest'; name: string; avatar: string }
+  | { type: 'remove_player'; playerId: string }
+  | { type: 'start_game' }
+  | { type: 'next_step' }
+  | { type: 'prev_step' }
+  | { type: 'next_round' }
+  | { type: 'award_player'; playerId?: string; points?: number; via?: 'voice' | 'phone'; guessId?: string }
+  | { type: 'mark_wrong'; advanceClue: boolean }
+  | { type: 'set_turn'; playerId: string }
+  | { type: 'buzzer' }
+  | { type: 'back_to_lobby' }
+  | { type: 'refresh_pistas'; prioritizeId?: string };
 
 export type AnyRoomState = TribunalRoomState | PistasRoomState;
 export type RoomState = TribunalRoomState;

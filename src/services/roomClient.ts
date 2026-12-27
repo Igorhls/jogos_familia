@@ -3,6 +3,7 @@ import { isSupabaseMode, supabase } from '../lib/supabase';
 import { getSocket } from '../utils/socket';
 import type {
   AnyRoomState,
+  ControllerAction,
   PistaChallenge,
   PistasMode,
   PistasRoomState,
@@ -39,6 +40,7 @@ export interface HostCallbacks<T extends AnyRoomState> {
   onNewGuess?: () => void;
   onCorrectGuess?: () => void;
   onPlayerPassed?: () => void;
+  onControllerAction?: (action: ControllerAction) => void;
 }
 
 export interface TribunalHostController {
@@ -54,6 +56,7 @@ export interface TribunalHostController {
 export interface PistasHostController {
   setTheme: (theme: ThemeMode) => void;
   setMode: (mode: PistasMode) => void;
+  setPresenterName: (name: string) => void;
   setPointValues: (pointValues: [number, number, number]) => void;
   addGuest: (name: string, avatar: string) => Promise<{ ok: boolean; error?: string; player?: RoomPlayer }>;
   removePlayer: (playerId: string) => void;
@@ -120,7 +123,8 @@ function setupSupabaseHostChannel<T extends InternalRoom>(
 
   const broadcastState = () => {
     saveSbRoom(room);
-    callbacks.onState(serializeRoom(room, true));
+    const fullState = serializeRoom(room, true);
+    callbacks.onState(fullState);
     if (subscribed) {
       channel
         .send({
@@ -129,6 +133,15 @@ function setupSupabaseHostChannel<T extends InternalRoom>(
           payload: serializeRoom(room, false),
         })
         .catch(() => {});
+      if (room.gameType === 'pistas') {
+        channel
+          .send({
+            type: 'broadcast',
+            event: 'controller:state',
+            payload: fullState,
+          })
+          .catch(() => {});
+      }
     }
   };
 
@@ -221,18 +234,48 @@ function setupSupabaseHostChannel<T extends InternalRoom>(
     }
   });
 
+  channel.on('broadcast', { event: 'controller:connect' }, ({ payload }) => {
+    const { reqId } = payload || {};
+    if (room.gameType !== 'pistas') {
+      sendAck(reqId, { ok: false, error: 'Esta sala não é do Jogo das 3 Pistas.' });
+      return;
+    }
+    room.controllerConnected = true;
+    const fullState = serializeRoom(room, true);
+    sendAck(reqId, { ok: true, state: fullState });
+    broadcastState();
+  });
+
+  channel.on('broadcast', { event: 'controller:action' }, ({ payload }) => {
+    const { reqId, action } = payload || {};
+    if (room.gameType !== 'pistas' || !action) {
+      sendAck(reqId, { ok: false, error: 'Comando inválido.' });
+      return;
+    }
+    callbacks.onControllerAction?.(action as ControllerAction);
+    sendAck(reqId, { ok: true });
+  });
+
   // Track online/offline status via Presence
   channel.on('presence', { event: 'sync' }, () => {
     const state = channel.presenceState<Record<string, unknown>>();
     const onlineIds = new Set<string>();
+    let hasController = false;
     for (const entries of Object.values(state)) {
       for (const entry of entries) {
         if (typeof entry.playerId === 'string') {
           onlineIds.add(entry.playerId);
         }
+        if (entry.role === 'controller') {
+          hasController = true;
+        }
       }
     }
     let changed = false;
+    if (room.gameType === 'pistas' && room.controllerConnected !== hasController) {
+      room.controllerConnected = hasController;
+      changed = true;
+    }
     for (const p of room.players) {
       if (p.isGuest) continue;
       const shouldBeOnline = onlineIds.has(p.id);
@@ -428,6 +471,10 @@ export function createPistasHost(
         room.pendingGuess = null;
         host.broadcastState();
       },
+      setPresenterName: (name) => {
+        room.presenterName = name.trim().slice(0, 28) || 'Apresentador(a)';
+        host.broadcastState();
+      },
       setPointValues: (pointValues) => {
         room.pointValues = pointValues.map((v) => Math.max(1, Number(v) || 1)) as [number, number, number];
         host.broadcastState();
@@ -546,12 +593,14 @@ export function createPistasHost(
   const onNewGuess = () => callbacks.onNewGuess?.();
   const onCorrectGuess = () => callbacks.onCorrectGuess?.();
   const onPassed = () => callbacks.onPlayerPassed?.();
+  const onCtrlAction = (action: ControllerAction) => callbacks.onControllerAction?.(action);
 
   socket.on('room:state', onState);
   socket.on('host:player_joined', onJoined);
   socket.on('pistas:new_guess', onNewGuess);
   socket.on('pistas:correct_guess', onCorrectGuess);
   socket.on('pistas:player_passed', onPassed);
+  socket.on('host:controller_action', onCtrlAction);
 
   const savedCode = sessionStorage.getItem('jogo_familia_pistas_room');
   const createFresh = () => {
@@ -587,6 +636,9 @@ export function createPistasHost(
     },
     setMode: (mode) => {
       if (roomCode) socket.emit('pistas:set_mode', { code: roomCode, mode });
+    },
+    setPresenterName: (name) => {
+      if (roomCode) socket.emit('pistas:set_presenter_name', { code: roomCode, name });
     },
     setPointValues: (pointValues) => {
       if (roomCode) socket.emit('pistas:set_config', { code: roomCode, pointValues });
@@ -629,6 +681,7 @@ export function createPistasHost(
       socket.off('pistas:new_guess', onNewGuess);
       socket.off('pistas:correct_guess', onCorrectGuess);
       socket.off('pistas:player_passed', onPassed);
+      socket.off('host:controller_action', onCtrlAction);
     },
   };
 }
@@ -847,6 +900,138 @@ export function createMobilePlayerClient(callbacks: {
       socket.off('room:state', onRoomState);
       socket.off('player:kicked', onKicked);
       socket.off('connect', onConnect);
+    },
+  };
+}
+
+// =====================================================================
+// PRESENTER REMOTE CONTROLLER CLIENT (/controle/:code)
+// =====================================================================
+
+export interface PresenterControllerClient {
+  connect: (code: string) => Promise<{ ok: boolean; error?: string; state?: PistasRoomState }>;
+  sendAction: (code: string, action: ControllerAction) => Promise<{ ok: boolean; error?: string }>;
+  disconnect: () => void;
+}
+
+export function createPresenterControllerClient(callbacks: {
+  onState: (state: PistasRoomState) => void;
+}): PresenterControllerClient {
+  if (isSupabaseMode && supabase) {
+    const client = supabase;
+    let activeChannel: RealtimeChannel | null = null;
+    let activeCode = '';
+    const pendingAcks = new Map<string, (payload: Record<string, unknown>) => void>();
+
+    const cleanup = () => {
+      if (activeChannel) {
+        client.removeChannel(activeChannel);
+        activeChannel = null;
+      }
+      activeCode = '';
+    };
+
+    const ensureChannel = (code: string): Promise<RealtimeChannel> => {
+      const normalized = code.trim().toUpperCase();
+      if (activeChannel && activeCode === normalized) return Promise.resolve(activeChannel);
+      cleanup();
+
+      return new Promise((resolve, reject) => {
+        const ch = client.channel(`room:${normalized}`, {
+          config: { broadcast: { self: false } },
+        });
+
+        ch.on('broadcast', { event: 'controller:state' }, ({ payload }) => {
+          if (payload && payload.gameType === 'pistas' && payload.code === normalized) {
+            callbacks.onState(payload as PistasRoomState);
+          }
+        });
+
+        ch.on('broadcast', { event: 'cmd:ack' }, ({ payload }) => {
+          const reqId = payload?.reqId;
+          if (typeof reqId === 'string' && pendingAcks.has(reqId)) {
+            const resolver = pendingAcks.get(reqId)!;
+            pendingAcks.delete(reqId);
+            resolver(payload);
+          }
+        });
+
+        const timeout = setTimeout(() => reject(new Error('Tempo esgotado ao conectar na TV.')), 7000);
+        ch.subscribe((status) => {
+          if (status === 'SUBSCRIBED') {
+            clearTimeout(timeout);
+            activeChannel = ch;
+            activeCode = normalized;
+            ch.track({ role: 'controller' }).catch(() => {});
+            resolve(ch);
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            clearTimeout(timeout);
+            reject(new Error('Erro de conexão com a TV.'));
+          }
+        });
+      });
+    };
+
+    const sendCmd = async <T extends { ok: boolean; error?: string }>(
+      code: string,
+      event: string,
+      payload: Record<string, unknown>,
+      timeoutMsg: string
+    ): Promise<T> => {
+      let ch: RealtimeChannel;
+      try {
+        ch = await ensureChannel(code);
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Erro de conexão.' } as T;
+      }
+      const reqId = `ctrl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      return new Promise<T>((resolve) => {
+        const timer = setTimeout(() => {
+          pendingAcks.delete(reqId);
+          resolve({ ok: false, error: timeoutMsg } as T);
+        }, 4500);
+        pendingAcks.set(reqId, (ack) => {
+          clearTimeout(timer);
+          resolve(ack as unknown as T);
+        });
+        ch.send({ type: 'broadcast', event, payload: { ...payload, reqId } }).catch(() => {
+          clearTimeout(timer);
+          pendingAcks.delete(reqId);
+          resolve({ ok: false, error: 'Falha ao enviar comando para a TV.' } as T);
+        });
+      });
+    };
+
+    return {
+      connect: (code) =>
+        sendCmd(code, 'controller:connect', {}, 'Sala não encontrada na TV! Confira o código de 4 letras.'),
+      sendAction: (code, action) =>
+        sendCmd(code, 'controller:action', { action }, 'A TV não respondeu ao comando.'),
+      disconnect: () => {
+        pendingAcks.clear();
+        cleanup();
+      },
+    };
+  }
+
+  // Local Socket.IO mode
+  const socket = getSocket();
+  const onCtrlState = (state: PistasRoomState) => {
+    if (state?.gameType === 'pistas') callbacks.onState(state);
+  };
+  socket.on('controller:state', onCtrlState);
+
+  return {
+    connect: (code) =>
+      new Promise((resolve) => {
+        socket.emit('controller:connect', { code }, resolve);
+      }),
+    sendAction: (code, action) =>
+      new Promise((resolve) => {
+        socket.emit('controller:action', { code, action }, resolve);
+      }),
+    disconnect: () => {
+      socket.off('controller:state', onCtrlState);
     },
   };
 }

@@ -58,12 +58,16 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
       .catch(() => {});
   }, []);
 
-  // Build / refresh question queue when perguntas or categoryFilter changes
+  // Build & auto-shuffle question queue when perguntas or categoryFilter changes
   useEffect(() => {
     const filtered =
       categoryFilter === 'todas'
-        ? perguntas
+        ? [...perguntas]
         : perguntas.filter((q) => q.category === categoryFilter);
+    for (let i = filtered.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [filtered[i], filtered[j]] = [filtered[j], filtered[i]];
+    }
     setQuestionQueue(filtered);
   }, [perguntas, categoryFilter]);
 

@@ -25,7 +25,15 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { NetworkInfo, PistaChallenge, PistasMode, PistasRoomState, RoomPlayer, ThemeMode } from '../types';
+import type {
+  ControllerAction,
+  NetworkInfo,
+  PistaChallenge,
+  PistasMode,
+  PistasRoomState,
+  RoomPlayer,
+  ThemeMode,
+} from '../types';
 import { isSupabaseMode } from '../lib/supabase';
 import { createPistasHost, type PistasHostController } from '../services/roomClient';
 import { sound } from '../utils/sounds';
@@ -40,27 +48,55 @@ interface Props {
 
 const GROUP_AVATARS = ['🏆', '🔥', '⭐', '🎤', '🥳', '🎄', '👑', '😎'];
 
+function shuffleIds(items: PistaChallenge[]): string[] {
+  const ids = items.map((p) => p.id);
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  return ids;
+}
+
 export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas }) => {
   const [room, setRoom] = useState<PistasRoomState | null>(null);
   const [networkInfo, setNetworkInfo] = useState<NetworkInfo | null>(null);
   const [customBaseUrl, setCustomBaseUrl] = useState('');
   const [showNetworkConfig, setShowNetworkConfig] = useState(false);
-  const [qrDataUrl, setQrDataUrl] = useState('');
-  const [showQrModal, setShowQrModal] = useState(false);
+
+  const [playerQrUrl, setPlayerQrUrl] = useState('');
+  const [controllerQrUrl, setControllerQrUrl] = useState('');
+  const [qrModalMode, setQrModalMode] = useState<'none' | 'player' | 'controller'>('none');
 
   const [deckOrder, setDeckOrder] = useState<string[]>([]);
   const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
   const [roundIdx, setRoundIdx] = useState(0);
 
+  const [presenterDraft, setPresenterDraft] = useState('Apresentador(a)');
   const [showPointConfig, setShowPointConfig] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [guestAvatar, setGuestAvatar] = useState('🏆');
   const [sidebarGuestName, setSidebarGuestName] = useState('');
   const [hostError, setHostError] = useState('');
   const [showManager, setShowManager] = useState(false);
+
   const hostRef = useRef<PistasHostController | null>(null);
   const themeRef = useRef<ThemeMode>(theme);
   themeRef.current = theme;
+
+  // Auto-shuffle deck whenever pistas list initially loads or category changes!
+  useEffect(() => {
+    if (pistas.length === 0) return;
+    setDeckOrder((prev) => {
+      const currentIds = new Set(pistas.map((p) => p.id));
+      const kept = prev.filter((id) => currentIds.has(id));
+      const newOnes = pistas.filter((p) => !kept.includes(p.id)).map((p) => p.id);
+      if (kept.length === 0) {
+        return shuffleIds(pistas);
+      }
+      // Put newly added pistas at the front or keep existing shuffled order
+      return [...newOnes, ...kept];
+    });
+  }, [pistas]);
 
   // Fetch local network IP only when not in Supabase cloud mode
   useEffect(() => {
@@ -71,32 +107,12 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
       .catch(() => {});
   }, []);
 
-  // Connect Host Controller (Supabase Realtime OR local Socket.IO)
-  useEffect(() => {
-    const controller = createPistasHost(theme, {
-      onState: (nextState) => setRoom(nextState),
-      onPlayerJoined: () => sound.playerJoin(),
-      onNewGuess: () => sound.voteTick(),
-      onCorrectGuess: () => {
-        sound.correct();
-        fireCelebration(themeRef.current);
-      },
-      onPlayerPassed: () => sound.buzzer(),
-    });
-    hostRef.current = controller;
-
-    return () => {
-      controller.destroy();
-      hostRef.current = null;
-    };
-  }, []);
-
   // Sync theme to connected phones
   useEffect(() => {
     hostRef.current?.setTheme(theme);
   }, [theme]);
 
-  // Compute join URL for QR Code
+  // Compute join URLs for QR Codes
   const joinBaseUrl = useMemo(() => {
     if (customBaseUrl.trim()) {
       return customBaseUrl.trim().replace(/\/+$/, '');
@@ -110,18 +126,30 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
     return origin;
   }, [customBaseUrl, networkInfo]);
 
-  const joinFullUrl = room ? `${joinBaseUrl}/jogar/${room.code}` : '';
+  const playerJoinUrl = room ? `${joinBaseUrl}/jogar/${room.code}` : '';
+  const controllerJoinUrl = room ? `${joinBaseUrl}/controle/${room.code}` : '';
 
   useEffect(() => {
-    if (!joinFullUrl) return;
-    QRCode.toDataURL(joinFullUrl, {
-      width: 320,
+    if (!playerJoinUrl) return;
+    QRCode.toDataURL(playerJoinUrl, {
+      width: 300,
       margin: 1,
       color: { dark: '#140b2e', light: '#ffffff' },
     })
-      .then(setQrDataUrl)
+      .then(setPlayerQrUrl)
       .catch(() => {});
-  }, [joinFullUrl]);
+  }, [playerJoinUrl]);
+
+  useEffect(() => {
+    if (!controllerJoinUrl) return;
+    QRCode.toDataURL(controllerJoinUrl, {
+      width: 300,
+      margin: 1,
+      color: { dark: '#140b2e', light: '#ffffff' },
+    })
+      .then(setControllerQrUrl)
+      .catch(() => {});
+  }, [controllerJoinUrl]);
 
   const categories = useMemo(() => {
     const set = new Set<string>(['Todas']);
@@ -153,12 +181,25 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
         setHostError('Adicione pelo menos 1 grupo ou participante antes de iniciar!');
         return;
       }
-      const safeIdx = ((idx % filteredPistas.length) + filteredPistas.length) % filteredPistas.length;
-      const challenge = filteredPistas[safeIdx];
+
+      let targetList = filteredPistas;
+      let targetIdx = idx;
+
+      // When finishing the full shuffled deck, re-shuffle automatically for a fresh cycle!
+      if (idx >= filteredPistas.length && filteredPistas.length > 1) {
+        const freshOrder = shuffleIds(pistas);
+        setDeckOrder(freshOrder);
+        const byId = new Map(filteredPistas.map((p) => [p.id, p]));
+        targetList = freshOrder.map((id) => byId.get(id)).filter(Boolean) as PistaChallenge[];
+        targetIdx = 0;
+      }
+
+      const safeIdx = ((targetIdx % targetList.length) + targetList.length) % targetList.length;
+      const challenge = targetList[safeIdx];
       setRoundIdx(safeIdx);
       setHostError('');
       const resp = await hostRef.current.startRound({
-        roundNumber: safeIdx + 1,
+        roundNumber: advanceStarter ? (room.roundNumber || 0) + 1 : (room.roundNumber || 1),
         challenge,
         advanceStarter,
       });
@@ -168,7 +209,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
         sound.nextRound();
       }
     },
-    [room, filteredPistas]
+    [room, filteredPistas, pistas]
   );
 
   const step = room?.step ?? 0;
@@ -195,12 +236,12 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
         sound.clueReveal(next);
       } else if (next === 4) {
         sound.correct();
-        fireCelebration(theme);
+        fireCelebration(themeRef.current);
       }
     } else {
       startRoundAtIndex(roundIdx + 1, true);
     }
-  }, [room, step, roundIdx, startRoundAtIndex, theme]);
+  }, [room, step, roundIdx, startRoundAtIndex]);
 
   const handlePrevStep = useCallback(() => {
     if (!room || !hostRef.current || room.phase !== 'playing') return;
@@ -212,11 +253,122 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
     }
   }, [room, step, roundIdx, startRoundAtIndex]);
 
-  const handleMarkWrong = (advanceClue: boolean) => {
-    if (!room || !hostRef.current) return;
+  const handleMarkWrong = useCallback((advanceClue: boolean) => {
+    if (!hostRef.current) return;
     sound.buzzer();
     hostRef.current.markWrong(advanceClue);
+  }, []);
+
+  const handleAwardPlayer = useCallback(
+    (player: RoomPlayer, via: 'voice' | 'phone' = 'voice', customPoints?: number, guessId?: string) => {
+      if (!hostRef.current) return;
+      const pts = customPoints ?? (step === 1 ? pointValues[0] : step === 2 ? pointValues[1] : pointValues[2]);
+      hostRef.current.awardPlayer({
+        playerId: player.id,
+        points: pts,
+        via,
+        guessId,
+      });
+      sound.correct();
+      fireCelebration(themeRef.current);
+    },
+    [step, pointValues]
+  );
+
+  // Ref holding the latest action handler so the socket/Supabase callback never sees stale closures!
+  const controllerActionHandlerRef = useRef<(action: ControllerAction) => void>(() => {});
+  controllerActionHandlerRef.current = (action: ControllerAction) => {
+    if (!hostRef.current) return;
+    switch (action.type) {
+      case 'set_presenter_name':
+        setPresenterDraft(action.name);
+        hostRef.current.setPresenterName(action.name);
+        break;
+      case 'set_mode':
+        hostRef.current.setMode(action.mode);
+        sound.click();
+        break;
+      case 'add_guest':
+        hostRef.current.addGuest(action.name, action.avatar).then((res) => {
+          if (res?.ok) sound.playerJoin();
+        });
+        break;
+      case 'remove_player':
+        hostRef.current.removePlayer(action.playerId);
+        sound.click();
+        break;
+      case 'start_game':
+        startRoundAtIndex(roundIdx, false);
+        break;
+      case 'next_round':
+        startRoundAtIndex(roundIdx + 1, true);
+        break;
+      case 'next_step':
+        handleNextStep();
+        break;
+      case 'prev_step':
+        handlePrevStep();
+        break;
+      case 'mark_wrong':
+        handleMarkWrong(action.advanceClue);
+        break;
+      case 'award_player': {
+        const target =
+          (action.playerId ? room?.players.find((p) => p.id === action.playerId) : currentTurnPlayer) || null;
+        if (target) {
+          handleAwardPlayer(target, action.via || 'voice', action.points, action.guessId);
+        }
+        break;
+      }
+      case 'set_turn':
+        hostRef.current.setTurn(action.playerId);
+        sound.click();
+        break;
+      case 'buzzer':
+        sound.buzzer();
+        break;
+      case 'back_to_lobby':
+        hostRef.current.backToLobby();
+        sound.click();
+        break;
+      case 'refresh_pistas':
+        onRefreshPistas().then(() => {
+          if (action.prioritizeId) {
+            setDeckOrder((prev) => {
+              const filtered = prev.filter((id) => id !== action.prioritizeId);
+              const insertAt = Math.min(roundIdx + 1, filtered.length);
+              filtered.splice(insertAt, 0, action.prioritizeId!);
+              return filtered;
+            });
+          }
+        });
+        break;
+    }
   };
+
+  // Connect Host Controller (Supabase Realtime OR local Socket.IO)
+  useEffect(() => {
+    const controller = createPistasHost(theme, {
+      onState: (nextState) => {
+        setRoom(nextState);
+        if (nextState.presenterName) setPresenterDraft(nextState.presenterName);
+      },
+      onPlayerJoined: () => sound.playerJoin(),
+      onNewGuess: () => sound.voteTick(),
+      onCorrectGuess: () => {
+        sound.correct();
+        fireCelebration(themeRef.current);
+      },
+      onPlayerPassed: () => sound.buzzer(),
+      onControllerAction: (action) => controllerActionHandlerRef.current(action),
+    });
+    hostRef.current = controller;
+
+    return () => {
+      controller.destroy();
+      hostRef.current = null;
+    };
+  }, []);
 
   const handleSetTurn = (playerId: string) => {
     if (!room || !hostRef.current) return;
@@ -225,18 +377,14 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
   };
 
   const handleShuffle = () => {
-    const ids = filteredPistas.map((p) => p.id);
-    for (let i = ids.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-    }
-    setDeckOrder(ids);
+    const freshOrder = shuffleIds(pistas);
+    setDeckOrder(freshOrder);
     setRoundIdx(0);
     sound.click();
-    if (room?.phase === 'playing' && hostRef.current && ids.length > 0) {
-      const first = filteredPistas.find((p) => p.id === ids[0]);
+    if (room?.phase === 'playing' && hostRef.current && freshOrder.length > 0) {
+      const first = filteredPistas.find((p) => p.id === freshOrder[0]) || filteredPistas[0];
       if (first) {
-        hostRef.current.startRound({ roundNumber: 1, challenge: first });
+        hostRef.current.startRound({ roundNumber: (room.roundNumber || 0) + 1, challenge: first });
       }
     }
   };
@@ -244,7 +392,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
   // Keyboard shortcuts during gameplay
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showManager || showQrModal || room?.phase !== 'playing') return;
+      if (showManager || qrModalMode !== 'none' || room?.phase !== 'playing') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -268,7 +416,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showManager, showQrModal, room?.phase, step, handleNextStep, handlePrevStep, startRoundAtIndex, roundIdx]);
+  }, [showManager, qrModalMode, room?.phase, step, handleNextStep, handlePrevStep, handleMarkWrong, startRoundAtIndex, roundIdx]);
 
   const handleSetMode = (mode: PistasMode) => {
     if (!room || !hostRef.current) return;
@@ -298,24 +446,6 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
     if (!room || !hostRef.current) return;
     hostRef.current.removePlayer(playerId);
     sound.click();
-  };
-
-  const handleAwardPlayer = (
-    player: RoomPlayer,
-    via: 'voice' | 'phone' = 'voice',
-    customPoints?: number,
-    guessId?: string
-  ) => {
-    if (!room || !hostRef.current) return;
-    const pts = customPoints ?? (step === 1 ? pointValues[0] : step === 2 ? pointValues[1] : pointValues[2]);
-    hostRef.current.awardPlayer({
-      playerId: player.id,
-      points: pts,
-      via,
-      guessId,
-    });
-    sound.correct();
-    fireCelebration(theme);
   };
 
   const handleAdjustPoints = (playerId: string, delta: number) => {
@@ -368,10 +498,10 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
           >
             <div className="mode-choice-icon">🎤</div>
             <div style={{ flex: 1 }}>
-              <div className="mode-choice-title">Modo Presencial (Falando na Sala)</div>
+              <div className="mode-choice-title">Modo Presencial (Apresentador + Participantes)</div>
               <div className="mode-choice-desc">
-                A TV mostra de qual <strong>pessoa ou grupo</strong> é a vez. A pessoa responde falando e a Apresentadora
-                marca <strong>Acertou</strong> ou <strong>Errou</strong>!
+                O <strong>Apresentador</strong> vê as respostas secretas no celular (ou comanda no PC) e os{' '}
+                <strong>participantes/grupos</strong> respondem falando na sua vez!
               </div>
             </div>
             {!isOnline && <span className="mode-active-pill">Selecionado</span>}
@@ -386,25 +516,88 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
             <div style={{ flex: 1 }}>
               <div className="mode-choice-title">Modo Online (Celulares por Turno)</div>
               <div className="mode-choice-desc">
-                Todo mundo entra pelo <strong>QR Code</strong> no celular e o campo de resposta libera{' '}
-                <strong>quando chegar a vez de cada pessoa</strong> digitar!
+                Todos os participantes entram pelo <strong>QR Code</strong> no celular e o campo de digitar libera{' '}
+                <strong>na vez de cada pessoa</strong>!
               </div>
             </div>
             {isOnline && <span className="mode-active-pill">Selecionado</span>}
           </button>
         </div>
 
-        <div className={isOnline ? 'tribunal-lobby-grid' : 'presencial-lobby-wrap'}>
-          {/* LEFT PANEL ONLY IN ONLINE MODE: QR CODE */}
-          {isOnline && (
-            <aside className="glass-panel qr-card">
+        <div className="tribunal-lobby-grid">
+          {/* LEFT PANEL: IN PRESENCIAL -> APRESENTADOR REMOTE QR | IN ONLINE -> PLAYERS QR */}
+          {!isOnline ? (
+            <aside className="glass-panel qr-card" style={{ borderColor: 'var(--border-glow)' }}>
               <div className="home-badge" style={{ marginBottom: 0 }}>
-                📱 Entre pelo Celular
+                🎙️ 1. Apresentador(a) — Quem Comanda
               </div>
 
-              {qrDataUrl ? (
+              <p style={{ margin: 0, fontSize: '0.94rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                O Apresentador <strong>não joga</strong>: ele vê as <strong>respostas secretas</strong>, pode cadastrar
+                pistas novas no celular e aperta <strong>Acertou / Errou</strong> enquanto a TV mostra só o jogo!
+              </p>
+
+              <div style={{ width: '100%', textAlign: 'left' }}>
+                <label className="field-label">Nome do(a) Apresentador(a)</label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    className="text-input"
+                    style={{ fontSize: '1rem', padding: '10px 12px' }}
+                    placeholder="Ex: Malu, Apresentadora..."
+                    value={presenterDraft}
+                    onChange={(e) => {
+                      setPresenterDraft(e.target.value);
+                      hostRef.current?.setPresenterName(e.target.value);
+                    }}
+                  />
+                </div>
+              </div>
+
+              {controllerQrUrl ? (
+                <div className="qr-frame" style={{ padding: 12 }}>
+                  <img
+                    src={controllerQrUrl}
+                    alt={`QR Code do Apresentador para sala ${room.code}`}
+                    style={{ width: 196, height: 196 }}
+                  />
+                </div>
+              ) : (
+                <div className="qr-frame" style={{ width: 220, height: 220 }}>
+                  Gerando QR...
+                </div>
+              )}
+
+              <div
+                className={room.controllerConnected ? 'success-banner' : 'join-url-pill'}
+                style={{ width: '100%', fontSize: '0.9rem' }}
+              >
+                {room.controllerConnected
+                  ? '🟢 Celular do Apresentador conectado!'
+                  : `📲 Escaneie no celular do Apresentador (Sala ${room.code})`}
+              </div>
+
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                {controllerJoinUrl}
+              </div>
+
+              {!isSupabaseMode && (
+                <button
+                  className="btn btn-ghost btn-mini"
+                  onClick={() => setShowNetworkConfig((v) => !v)}
+                >
+                  <Wifi size={14} /> {showNetworkConfig ? 'Ocultar rede' : 'Trocar IP'}
+                </button>
+              )}
+            </aside>
+          ) : (
+            <aside className="glass-panel qr-card">
+              <div className="home-badge" style={{ marginBottom: 0 }}>
+                📱 Participantes — Entrem pelo Celular
+              </div>
+
+              {playerQrUrl ? (
                 <div className="qr-frame">
-                  <img src={qrDataUrl} alt={`QR Code para entrar na sala ${room.code}`} />
+                  <img src={playerQrUrl} alt={`QR Code para entrar na sala ${room.code}`} />
                 </div>
               ) : (
                 <div className="qr-frame" style={{ width: 262, height: 262 }}>
@@ -423,72 +616,29 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                 <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: 6 }}>
                   {isSupabaseMode ? 'Ou acesse pelo link no navegador:' : 'Acesse no navegador (mesmo Wi-Fi):'}
                 </div>
-                <div className="join-url-pill">{joinFullUrl}</div>
+                <div className="join-url-pill">{playerJoinUrl}</div>
               </div>
 
               <button
                 className="btn btn-ghost btn-mini"
-                onClick={() => setShowNetworkConfig((v) => !v)}
-                style={{ marginTop: 2 }}
+                onClick={() => setQrModalMode('controller')}
+                title="Abrir QR Code exclusivo do Apresentador"
               >
-                <Wifi size={15} /> {showNetworkConfig ? 'Ocultar rede' : 'Trocar IP / Link do QR Code'}
+                🎙️ {room.controllerConnected ? '🟢 Controle do Apresentador conectado' : 'Conectar celular do Apresentador'}
               </button>
 
-              {showNetworkConfig && (
-                <div
-                  style={{
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: 12,
-                    borderRadius: 14,
-                    background: 'rgba(0,0,0,0.34)',
-                    border: '1px solid var(--border)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                  }}
+              {!isSupabaseMode && (
+                <button
+                  className="btn btn-ghost btn-mini"
+                  onClick={() => setShowNetworkConfig((v) => !v)}
                 >
-                  {networkInfo && networkInfo.ips.length > 0 && (
-                    <div>
-                      <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
-                        IPs detectados neste computador:
-                      </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {networkInfo.ips.map((entry) => {
-                          const portStr = window.location.port || String(networkInfo.port);
-                          const candidate = `${window.location.protocol}//${entry.ip}:${portStr}`;
-                          return (
-                            <button
-                              key={entry.ip}
-                              type="button"
-                              className="btn btn-ghost btn-mini"
-                              onClick={() => setCustomBaseUrl(candidate)}
-                            >
-                              {entry.name}: {entry.ip}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                  <div>
-                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>
-                      Ou cole um link personalizado:
-                    </div>
-                    <input
-                      className="text-input"
-                      style={{ fontSize: '0.88rem', padding: '8px 10px' }}
-                      placeholder="http://192.168.0.10:3000"
-                      value={customBaseUrl}
-                      onChange={(e) => setCustomBaseUrl(e.target.value)}
-                    />
-                  </div>
-                </div>
+                  <Wifi size={15} /> {showNetworkConfig ? 'Ocultar rede' : 'Trocar IP / Link'}
+                </button>
               )}
             </aside>
           )}
 
-          {/* MAIN SETUP PANEL: PARTICIPANTS / GROUPS & DECK CONTROLS */}
+          {/* RIGHT PANEL: PARTICIPANTS / GROUPS (QUEM VAI JOGAR!) */}
           <section className="glass-panel players-panel">
             <div>
               <div className="stage-header-row" style={{ marginBottom: 18 }}>
@@ -496,17 +646,18 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                   <h1
                     style={{
                       fontFamily: 'var(--font-display)',
-                      fontSize: 'clamp(1.75rem, 2.8vw, 2.45rem)',
+                      fontSize: 'clamp(1.7rem, 2.7vw, 2.4rem)',
                       margin: '0 0 4px',
                     }}
                   >
-                    {isOnline ? '📱 Sala Online — Ordem dos Turnos' : '🎤 Modo Presencial — Grupos ou Participantes'}
+                    {isOnline ? '👥 Participantes na Fila de Turnos' : '👥 2. Participantes / Grupos (Quem Joga)'}
                   </h1>
                   <div style={{ color: 'var(--text-muted)', fontSize: '1.02rem' }}>
                     <Users size={18} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
                     <strong>{room.players.length}</strong>{' '}
-                    {room.players.length === 1 ? 'participante/grupo na fila' : 'participantes/grupos na fila'} ·
-                    Pontuação: <strong style={{ color: 'var(--accent-gold)' }}>{pointValues.join(' / ')} pts</strong>
+                    {room.players.length === 1 ? 'participante/grupo' : 'participantes/grupos'} · 🔀 Perguntas
+                    sorteadas automaticamente ·{' '}
+                    <strong style={{ color: 'var(--accent-gold)' }}>{pointValues.join(' / ')} pts</strong>
                   </div>
                 </div>
 
@@ -517,6 +668,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                     value={categoryFilter}
                     onChange={(e) => {
                       setCategoryFilter(e.target.value);
+                      setDeckOrder(shuffleIds(pistas));
                       setRoundIdx(0);
                     }}
                   >
@@ -526,8 +678,8 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                       </option>
                     ))}
                   </select>
-                  <button className="btn btn-ghost" onClick={handleShuffle} title="Embaralhar desafios">
-                    <Shuffle size={16} /> Embaralhar
+                  <button className="btn btn-ghost" onClick={handleShuffle} title="Sortear nova ordem">
+                    <Shuffle size={16} /> Re-sortear
                   </button>
                   <button className="btn btn-ghost" onClick={() => setShowPointConfig((v) => !v)}>
                     <Settings2 size={16} /> Pontos
@@ -537,6 +689,47 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                   </button>
                 </div>
               </div>
+
+              {showNetworkConfig && (
+                <div
+                  style={{
+                    padding: 12,
+                    borderRadius: 14,
+                    background: 'rgba(0,0,0,0.34)',
+                    border: '1px solid var(--border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    marginBottom: 14,
+                  }}
+                >
+                  {networkInfo && networkInfo.ips.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {networkInfo.ips.map((entry) => {
+                        const portStr = window.location.port || String(networkInfo.port);
+                        const candidate = `${window.location.protocol}//${entry.ip}:${portStr}`;
+                        return (
+                          <button
+                            key={entry.ip}
+                            type="button"
+                            className="btn btn-ghost btn-mini"
+                            onClick={() => setCustomBaseUrl(candidate)}
+                          >
+                            {entry.name}: {entry.ip}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <input
+                    className="text-input"
+                    style={{ fontSize: '0.88rem', padding: '8px 10px' }}
+                    placeholder="Link personalizado (ex: http://192.168.0.10:3000)"
+                    value={customBaseUrl}
+                    onChange={(e) => setCustomBaseUrl(e.target.value)}
+                  />
+                </div>
+              )}
 
               {showPointConfig && (
                 <div
@@ -601,7 +794,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
               >
                 <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--accent-gold)' }}>
                   <UserPlus size={16} style={{ verticalAlign: 'text-bottom', marginRight: 5 }} />
-                  {isOnline ? 'Sem celular (fala na vez):' : 'Adicionar Grupo ou Pessoa:'}
+                  {isOnline ? 'Sem celular (fala na vez):' : 'Adicionar Participante ou Grupo:'}
                 </span>
                 <input
                   className="text-input"
@@ -639,16 +832,16 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                     background: 'rgba(0,0,0,0.16)',
                   }}
                 >
-                  <div style={{ fontSize: '3rem', marginBottom: 10 }}>{isOnline ? '📲' : '🎤'}</div>
-                  <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.65rem', marginBottom: 8 }}>
+                  <div style={{ fontSize: '3rem', marginBottom: 10 }}>{isOnline ? '📲' : '👥'}</div>
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.6rem', marginBottom: 8 }}>
                     {isOnline
-                      ? 'Aponte a câmera do celular para o QR Code!'
-                      : 'Cadastre os grupos ou participantes acima!'}
+                      ? 'Aguardando os participantes entrarem pelo QR Code!'
+                      : 'Cadastre aqui quem vai jogar (na TV ou pelo celular do Apresentador)!'}
                   </div>
-                  <div style={{ color: 'var(--text-muted)', fontSize: '1.02rem', marginBottom: 18 }}>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '1rem', marginBottom: 18 }}>
                     {isOnline
-                      ? 'Cada pessoa que entrar pelo celular entra automaticamente na fila de turnos.'
-                      : 'Você pode jogar em equipes (Grupo 1 x Grupo 2) ou individualmente (um por vez).'}
+                      ? 'Cada pessoa que entrar pelo celular entra na fila de turnos.'
+                      : 'Não inclua o Apresentador aqui — apenas as pessoas ou grupos que vão adivinhar as pistas.'}
                   </div>
                   {!isOnline && (
                     <button className="btn btn-gold" onClick={handleAddDefaultGroups}>
@@ -667,7 +860,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                         </div>
                         <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                           <strong>{idx + 1}º na vez</strong> ·{' '}
-                          {p.isGuest ? '🎤 Falando' : p.connected ? '🟢 Celular' : '🟡 Offline'}
+                          {p.isGuest ? '🎤 Participante' : p.connected ? '🟢 Celular' : '🟡 Offline'}
                         </div>
                       </div>
                       <button
@@ -684,10 +877,12 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
             </div>
 
             <div className="host-controls-dock">
-              <div style={{ color: 'var(--text-muted)', fontSize: '0.96rem' }}>
-                {isOnline
-                  ? '💡 No Modo Online, o teclado do celular só libera para quem estiver na vez!'
-                  : '💡 No Modo Presencial, a TV mostra de quem é a vez e você controla Acertou / Errou!'}
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.94rem' }}>
+                {!isOnline && room.controllerConnected
+                  ? '🟢 Tudo pronto! Você pode iniciar pela TV ou pelo celular do Apresentador.'
+                  : !isOnline
+                  ? '💡 Dica: escaneie o QR Code à esquerda no celular do Apresentador para ver as respostas só no telefone!'
+                  : '💡 No Modo Online, o campo de resposta só libera no celular de quem estiver na vez!'}
               </div>
 
               <button
@@ -704,6 +899,32 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
 
         {showManager && (
           <PistasManagerModal pistas={pistas} onClose={() => setShowManager(false)} onRefresh={onRefreshPistas} />
+        )}
+
+        {qrModalMode === 'controller' && (
+          <div className="modal-overlay" onClick={() => setQrModalMode('none')}>
+            <div className="modal-box" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h2 className="modal-title">🎙️ Controle do Apresentador</h2>
+                <button className="btn btn-ghost icon-btn" onClick={() => setQrModalMode('none')}>
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="modal-body" style={{ alignItems: 'center', textAlign: 'center' }}>
+                {controllerQrUrl && (
+                  <div className="qr-frame">
+                    <img src={controllerQrUrl} alt="QR Code do Apresentador" />
+                  </div>
+                )}
+                <div className="room-code-display">{room.code}</div>
+                <div className="join-url-pill">{controllerJoinUrl}</div>
+                <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.95rem' }}>
+                  Só o(a) Apresentador(a) deve escanear este QR Code — ele mostra as respostas secretas e os botões de
+                  Acertou / Errou!
+                </p>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     );
@@ -736,17 +957,24 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div className="round-badge">
               <Sparkles size={20} />
-              Rodada {room.roundNumber} de {filteredPistas.length}
+              Rodada {room.roundNumber}
             </div>
             {currentChallenge && <span className="category-badge">🏷️ {currentChallenge.category}</span>}
             <span className="category-badge">
-              {isOnline ? '📱 Modo Online' : '🎤 Modo Presencial'}
+              🎙️ {room.presenterName || 'Apresentador(a)'}
             </span>
+            <button
+              className={`btn btn-mini ${room.controllerConnected ? 'btn-success' : 'btn-ghost'}`}
+              onClick={() => setQrModalMode('controller')}
+              title="Conectar celular do Apresentador (vê as respostas secretas)"
+            >
+              🎙️ {room.controllerConnected ? 'Controle no celular' : 'QR Apresentador'}
+            </button>
             {isOnline && (
               <button
                 className="btn btn-ghost btn-mini"
-                onClick={() => setShowQrModal(true)}
-                title="Mostrar QR Code para entrar pelo celular"
+                onClick={() => setQrModalMode('player')}
+                title="Mostrar QR Code para participantes entrarem"
               >
                 <QrCode size={16} /> Sala <strong>{room.code}</strong>
               </button>
@@ -759,14 +987,14 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                 <Trophy size={22} /> Valendo {currentPointsValue} pts
               </div>
             )}
-            <button className="btn btn-ghost btn-mini" onClick={handleShuffle} title="Embaralhar desafios">
+            <button className="btn btn-ghost btn-mini" onClick={handleShuffle} title="Sortear nova ordem">
               <Shuffle size={15} />
             </button>
             <button className="btn btn-ghost btn-mini" onClick={() => setShowManager(true)}>
               <Database size={15} /> Pistas
             </button>
             <button className="btn btn-ghost btn-mini" onClick={handleBackToLobby}>
-              <Users size={15} /> Lobby / Modo
+              <Users size={15} /> Lobby
             </button>
           </div>
         </div>
@@ -784,8 +1012,24 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
               </div>
             </div>
 
-            {/* PRESENCIAL (OR VERBAL GUEST) BIG HOST DECISION BUTTONS */}
-            {!turnIsPhonePlayer ? (
+            {/* If presenter remote is connected in Presencial mode, keep TV extra clean (with subtle fallback buttons!) */}
+            {!turnIsPhonePlayer && room.controllerConnected ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: 999,
+                    background: 'rgba(34,229,139,0.2)',
+                    border: '1px solid rgba(34,229,139,0.5)',
+                    fontWeight: 800,
+                    fontSize: '0.92rem',
+                    color: '#d6ffec',
+                  }}
+                >
+                  🎙️ {room.presenterName} controlando pelo celular
+                </span>
+              </div>
+            ) : !turnIsPhonePlayer ? (
               <div className="turn-spotlight-actions">
                 <button
                   className="btn btn-success btn-lg"
@@ -811,7 +1055,6 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                 )}
               </div>
             ) : (
-              /* ONLINE ACTIVE PLAYER CONTROLS */
               <div className="turn-spotlight-actions">
                 <button
                   className="btn btn-success"
@@ -841,7 +1084,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
           </div>
         )}
 
-        {/* ONLINE PENDING GUESS REVIEW CARD (WHEN PLAYER TYPED A NON-EXACT ANSWER) */}
+        {/* ONLINE PENDING GUESS REVIEW CARD */}
         {isOnline && pendingGuess && step >= 1 && step <= 3 && !room.roundWinner && (
           <div className="pending-guess-card">
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -888,9 +1131,9 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
             <p className="round-intro-hint">Adicione desafios clicando em "Pistas" para começar.</p>
           </div>
         ) : step === 0 ? (
-          <div className="round-intro-box" key={`intro-${currentChallenge.id}`}>
+          <div className="round-intro-box" key={`intro-${currentChallenge.id}-${room.roundNumber}`}>
             <div className="home-badge">
-              {isOnline ? `📱 3 Pistas Online · Sala ${room.code}` : '🎤 3 Pistas Presencial'}
+              {isOnline ? `📱 3 Pistas Online · Sala ${room.code}` : `🎤 3 Pistas Presencial · ${room.presenterName}`}
             </div>
             <div className="round-intro-number">RODADA {room.roundNumber}</div>
             {currentTurnPlayer && (
@@ -924,7 +1167,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
             </button>
           </div>
         ) : (
-          <div className="clues-stack" key={`clues-${currentChallenge.id}`}>
+          <div className="clues-stack" key={`clues-${currentChallenge.id}-${room.roundNumber}`}>
             {[0, 1, 2].map((idx) => {
               const clueNum = idx + 1;
               const isRevealed = step >= clueNum;
@@ -942,7 +1185,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                     {isRevealed ? (
                       <div className="clue-text">{currentChallenge.clues[idx]}</div>
                     ) : (
-                      <div className="clue-placeholder">Aguardando comando da Apresentadora...</div>
+                      <div className="clue-placeholder">Aguardando {room.presenterName}...</div>
                     )}
                   </div>
                 </div>
@@ -993,17 +1236,13 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
           </div>
         )}
 
-        {/* Host Control Dock */}
+        {/* Host Control Dock (fallback on TV even if presenter is using phone) */}
         <div className="host-controls-dock">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <button className="btn btn-ghost" onClick={handlePrevStep} disabled={step === 0 && roundIdx === 0}>
               <ArrowLeft size={18} /> Voltar
             </button>
-            <button
-              className="btn btn-danger"
-              onClick={() => sound.buzzer()}
-              title="Tocar buzina"
-            >
+            <button className="btn btn-danger" onClick={() => sound.buzzer()} title="Tocar buzina">
               <Volume2 size={18} /> Buzina
             </button>
             <span className="keyboard-hint">
@@ -1131,94 +1370,109 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                   </div>
                 )}
 
-                <div className="team-actions">
-                  <button
-                    className="btn btn-success btn-award"
-                    disabled={step === 0}
-                    onClick={() => handleAwardPlayer(p, 'voice')}
-                    title={step === 0 ? 'Revele a 1ª pista para pontuar' : `Dar +${currentPointsValue} pontos`}
-                  >
-                    <CheckCircle2 size={15} /> +{currentPointsValue}
-                  </button>
-                  {!isCurrentTurn && (
+                {!room.controllerConnected && (
+                  <div className="team-actions">
+                    <button
+                      className="btn btn-success btn-award"
+                      disabled={step === 0}
+                      onClick={() => handleAwardPlayer(p, 'voice')}
+                      title={step === 0 ? 'Revele a 1ª pista para pontuar' : `Dar +${currentPointsValue} pontos`}
+                    >
+                      <CheckCircle2 size={15} /> +{currentPointsValue}
+                    </button>
+                    {!isCurrentTurn && (
+                      <button
+                        className="btn btn-ghost btn-mini"
+                        onClick={() => handleSetTurn(p.id)}
+                        title={`Passar a vez para ${p.name}`}
+                      >
+                        Vez
+                      </button>
+                    )}
                     <button
                       className="btn btn-ghost btn-mini"
-                      onClick={() => handleSetTurn(p.id)}
-                      title={`Passar a vez para ${p.name}`}
+                      onClick={() => handleAdjustPoints(p.id, 1)}
+                      title="+1 ponto manual"
                     >
-                      Vez
+                      <Plus size={14} />
                     </button>
-                  )}
-                  <button
-                    className="btn btn-ghost btn-mini"
-                    onClick={() => handleAdjustPoints(p.id, 1)}
-                    title="+1 ponto manual"
-                  >
-                    <Plus size={14} />
-                  </button>
-                  <button
-                    className="btn btn-ghost btn-mini"
-                    onClick={() => handleAdjustPoints(p.id, -1)}
-                    title="-1 ponto manual"
-                  >
-                    <Minus size={14} />
-                  </button>
-                  {room.players.length > 1 && (
                     <button
-                      className="btn btn-danger btn-mini"
-                      onClick={() => handleRemovePlayer(p.id)}
-                      title="Remover participante"
+                      className="btn btn-ghost btn-mini"
+                      onClick={() => handleAdjustPoints(p.id, -1)}
+                      title="-1 ponto manual"
                     >
-                      <Trash2 size={14} />
+                      <Minus size={14} />
                     </button>
-                  )}
-                </div>
+                    {room.players.length > 1 && (
+                      <button
+                        className="btn btn-danger btn-mini"
+                        onClick={() => handleRemovePlayer(p.id)}
+                        title="Remover participante"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleAddGuest(sidebarGuestName, '🏆', () => setSidebarGuestName(''));
-          }}
-          style={{ display: 'flex', gap: 8 }}
-        >
-          <input
-            className="text-input"
-            style={{ fontSize: '0.92rem', padding: '10px 12px' }}
-            placeholder="Novo grupo/participante..."
-            value={sidebarGuestName}
-            onChange={(e) => setSidebarGuestName(e.target.value)}
-            maxLength={22}
-          />
-          <button type="submit" className="btn btn-gold icon-btn" title="Adicionar participante/grupo">
-            <Plus size={18} />
-          </button>
-        </form>
+        {!room.controllerConnected && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAddGuest(sidebarGuestName, '🏆', () => setSidebarGuestName(''));
+            }}
+            style={{ display: 'flex', gap: 8 }}
+          >
+            <input
+              className="text-input"
+              style={{ fontSize: '0.92rem', padding: '10px 12px' }}
+              placeholder="Novo grupo/participante..."
+              value={sidebarGuestName}
+              onChange={(e) => setSidebarGuestName(e.target.value)}
+              maxLength={22}
+            />
+            <button type="submit" className="btn btn-gold icon-btn" title="Adicionar participante/grupo">
+              <Plus size={18} />
+            </button>
+          </form>
+        )}
       </aside>
 
-      {/* QUICK QR MODAL FOR ONLINE MODE */}
-      {showQrModal && (
-        <div className="modal-overlay" onClick={() => setShowQrModal(false)}>
+      {/* QR MODALS (PARTICIPANTS OR PRESENTER CONTROLLER) */}
+      {qrModalMode !== 'none' && (
+        <div className="modal-overlay" onClick={() => setQrModalMode('none')}>
           <div className="modal-box" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2 className="modal-title">📱 Entrar na Sala {room.code}</h2>
-              <button className="btn btn-ghost icon-btn" onClick={() => setShowQrModal(false)}>
+              <h2 className="modal-title">
+                {qrModalMode === 'controller'
+                  ? `🎙️ Controle do Apresentador (${room.code})`
+                  : `📱 Entrar como Participante (${room.code})`}
+              </h2>
+              <button className="btn btn-ghost icon-btn" onClick={() => setQrModalMode('none')}>
                 <X size={20} />
               </button>
             </div>
             <div className="modal-body" style={{ alignItems: 'center', textAlign: 'center' }}>
-              {qrDataUrl && (
+              {(qrModalMode === 'controller' ? controllerQrUrl : playerQrUrl) && (
                 <div className="qr-frame">
-                  <img src={qrDataUrl} alt={`QR Code sala ${room.code}`} />
+                  <img
+                    src={qrModalMode === 'controller' ? controllerQrUrl : playerQrUrl}
+                    alt={`QR Code sala ${room.code}`}
+                  />
                 </div>
               )}
               <div className="room-code-display">{room.code}</div>
-              <div className="join-url-pill">{joinFullUrl}</div>
+              <div className="join-url-pill">
+                {qrModalMode === 'controller' ? controllerJoinUrl : playerJoinUrl}
+              </div>
               <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.95rem' }}>
-                Qualquer familiar pode entrar pelo celular mesmo com o jogo já em andamento!
+                {qrModalMode === 'controller'
+                  ? 'Exclusivo para o(a) Apresentador(a): mostra as respostas secretas no celular, cadastra novas pistas e controla Acertou / Errou enquanto o jogo roda limpo na TV!'
+                  : 'Para os participantes digitarem o palpite pelo celular quando chegar a vez deles.'}
               </p>
             </div>
           </div>

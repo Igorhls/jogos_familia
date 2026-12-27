@@ -60,6 +60,8 @@ export interface InternalPistasRoom {
   code: string;
   theme: ThemeMode;
   mode: PistasMode;
+  presenterName: string;
+  controllerConnected: boolean;
   phase: 'lobby' | 'playing';
   roundNumber: number;
   step: 0 | 1 | 2 | 3 | 4;
@@ -99,6 +101,8 @@ export function createInternalPistasRoom(
     code,
     theme,
     mode,
+    presenterName: 'Apresentador(a)',
+    controllerConnected: false,
     phase: 'lobby',
     roundNumber: 0,
     step: 0,
@@ -191,6 +195,8 @@ export function serializeRoom(room: InternalRoom, forHost = false): AnyRoomState
     code: room.code,
     theme: room.theme,
     mode: room.mode,
+    presenterName: room.presenterName || 'Apresentador(a)',
+    controllerConnected: Boolean(room.controllerConnected),
     phase: room.phase,
     roundNumber: room.roundNumber,
     step: room.step,

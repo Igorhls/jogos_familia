@@ -18,24 +18,32 @@ import { StageBackdrop } from './components/StageBackdrop';
 import { ThreeCluesGame } from './components/ThreeCluesGame';
 import { TribunalHostGame } from './components/TribunalHostGame';
 import { TribunalMobilePlayer } from './components/TribunalMobilePlayer';
+import { PresenterRemoteControl } from './components/PresenterRemoteControl';
 import { PistasManagerModal } from './components/PistasManagerModal';
 import { PerguntasManagerModal } from './components/PerguntasManagerModal';
 
 type HostScreen = 'home' | 'pistas' | 'tribunal';
 
-function getMobileRoute(): { isMobile: boolean; roomCode: string } {
+function getSpecialRoute(): { kind: 'host' | 'player' | 'controller'; roomCode: string } {
   const path = window.location.pathname;
   if (path === '/jogar' || path.startsWith('/jogar/')) {
     const parts = path.split('/').filter(Boolean);
-    return { isMobile: true, roomCode: (parts[1] || '').toUpperCase() };
+    return { kind: 'player', roomCode: (parts[1] || '').toUpperCase() };
   }
-  return { isMobile: false, roomCode: '' };
+  if (path === '/controle' || path.startsWith('/controle/')) {
+    const parts = path.split('/').filter(Boolean);
+    return { kind: 'controller', roomCode: (parts[1] || '').toUpperCase() };
+  }
+  return { kind: 'host', roomCode: '' };
 }
 
 export const App: React.FC = () => {
-  const mobileRoute = getMobileRoute();
-  if (mobileRoute.isMobile) {
-    return <TribunalMobilePlayer initialRoomCode={mobileRoute.roomCode} />;
+  const route = getSpecialRoute();
+  if (route.kind === 'player') {
+    return <TribunalMobilePlayer initialRoomCode={route.roomCode} />;
+  }
+  if (route.kind === 'controller') {
+    return <PresenterRemoteControl initialRoomCode={route.roomCode} />;
   }
 
   return <HostApp />;

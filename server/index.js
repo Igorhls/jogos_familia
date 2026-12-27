@@ -286,6 +286,8 @@ function serializePistasRoom(room, forHost = false) {
     code: room.code,
     theme: room.theme,
     mode: ps.mode, // 'presencial' | 'online'
+    presenterName: ps.presenterName || 'Apresentador(a)',
+    controllerConnected: Boolean(room.controllerSocketId),
     phase: ps.phase, // 'lobby' | 'playing'
     roundNumber: ps.roundNumber,
     step: ps.step, // 0 | 1 | 2 | 3 | 4
@@ -321,6 +323,9 @@ function broadcastRoom(room) {
     io.to(room.code).emit('room:state', playerState);
     if (room.hostSocketId) {
       io.to(room.hostSocketId).emit('room:state', hostState);
+    }
+    if (room.controllerSocketId) {
+      io.to(room.controllerSocketId).emit('controller:state', hostState);
     }
     return;
   }
@@ -500,10 +505,12 @@ io.on('connection', (socket) => {
       gameType: 'pistas',
       code,
       hostSocketId: socket.id,
+      controllerSocketId: null,
       theme: theme === 'natal' ? 'natal' : 'auditorio',
       players: [],
       pistas: {
         mode: mode === 'online' ? 'online' : 'presencial',
+        presenterName: 'Apresentador(a)',
         phase: 'lobby',
         roundNumber: 0,
         step: 0,
@@ -550,6 +557,42 @@ io.on('connection', (socket) => {
     room.pistas.mode = mode === 'online' ? 'online' : 'presencial';
     room.pistas.pendingGuess = null;
     broadcastRoom(room);
+  });
+
+  socket.on('pistas:set_presenter_name', ({ code, name }) => {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room || room.gameType !== 'pistas') return;
+    room.pistas.presenterName = String(name || '').trim().slice(0, 28) || 'Apresentador(a)';
+    broadcastRoom(room);
+  });
+
+  socket.on('controller:connect', ({ code }, callback) => {
+    const normalized = String(code || '').trim().toUpperCase();
+    const room = rooms.get(normalized);
+    if (!room || room.gameType !== 'pistas') {
+      if (typeof callback === 'function') {
+        callback({ ok: false, error: 'Sala das 3 Pistas não encontrada! Confira o código na TV.' });
+      }
+      return;
+    }
+    room.controllerSocketId = socket.id;
+    socket.join(normalized);
+    socket.data.role = 'controller';
+    socket.data.roomCode = normalized;
+    const hostState = serializePistasRoom(room, true);
+    if (typeof callback === 'function') callback({ ok: true, state: hostState });
+    broadcastRoom(room);
+  });
+
+  socket.on('controller:action', ({ code, action }, callback) => {
+    const normalized = String(code || '').trim().toUpperCase();
+    const room = rooms.get(normalized);
+    if (!room || room.gameType !== 'pistas' || !room.hostSocketId) {
+      if (typeof callback === 'function') callback({ ok: false, error: 'TV desconectada.' });
+      return;
+    }
+    io.to(room.hostSocketId).emit('host:controller_action', action);
+    if (typeof callback === 'function') callback({ ok: true });
   });
 
   socket.on('pistas:set_config', ({ code, pointValues }) => {
@@ -962,6 +1005,14 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     const { role, roomCode, playerId } = socket.data || {};
+    if (role === 'controller' && roomCode) {
+      const room = rooms.get(roomCode);
+      if (room && room.controllerSocketId === socket.id) {
+        room.controllerSocketId = null;
+        broadcastRoom(room);
+      }
+      return;
+    }
     if (role === 'player' && roomCode && playerId) {
       const room = rooms.get(roomCode);
       if (room) {
