@@ -66,6 +66,7 @@ export interface TribunalRoomState {
   phase: 'lobby' | 'voting' | 'results' | 'finished';
   roundNumber: number;
   targetRounds: number; // 0 = livre/infinito
+  showScores: boolean;
   currentQuestion: TribunalQuestion | null;
   players: RoomPlayer[];
   votedPlayerIds: string[];
@@ -107,6 +108,7 @@ export interface PistasRoomState {
   step: 0 | 1 | 2 | 3 | 4;
   pointValues: [number, number, number];
   targetPoints: number; // 0 = livre/infinito
+  showScores: boolean;
   turnIndex: number;
   currentTurnPlayerId: string | null;
   pendingGuess: PistasGuess | null;
@@ -125,6 +127,7 @@ export type ControllerAction =
   | { type: 'set_presenter_name'; name: string }
   | { type: 'set_mode'; mode: PistasMode }
   | { type: 'set_target_points'; targetPoints: number }
+  | { type: 'set_show_scores'; showScores: boolean }
   | { type: 'add_guest'; name: string; avatar: string }
   | { type: 'remove_player'; playerId: string }
   | { type: 'start_game' }

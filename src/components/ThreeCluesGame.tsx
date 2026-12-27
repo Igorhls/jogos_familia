@@ -6,6 +6,8 @@ import {
   Check,
   CheckCircle2,
   Database,
+  Eye,
+  EyeOff,
   Flag,
   Mic,
   Minus,
@@ -217,6 +219,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
   const step = room?.step ?? 0;
   const pointValues = room?.pointValues ?? [10, 6, 3];
   const targetPoints = room?.targetPoints ?? 50;
+  const showScores = room?.showScores !== false;
   const currentTurnPlayer = useMemo(() => {
     if (!room || !room.currentTurnPlayerId) return null;
     return room.players.find((p) => p.id === room.currentTurnPlayerId) || null;
@@ -233,9 +236,6 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
   const handleFinishGame = useCallback(() => {
     if (!hostRef.current) return;
     hostRef.current.finishGame();
-    sound.winner();
-    fireCelebration(themeRef.current);
-    setTimeout(() => fireCelebration(themeRef.current), 450);
   }, []);
 
   const handleNewMatch = useCallback(() => {
@@ -319,6 +319,10 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
         break;
       case 'set_target_points':
         hostRef.current.setTargetPoints(action.targetPoints);
+        sound.click();
+        break;
+      case 'set_show_scores':
+        hostRef.current.setShowScores(action.showScores);
         sound.click();
         break;
       case 'finish_game':
@@ -847,6 +851,25 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                     title="Meta personalizada de pontos (0 = livre)"
                   />
                 </div>
+                <button
+                  type="button"
+                  className={`btn btn-mini ${showScores ? 'btn-ghost' : 'btn-primary'}`}
+                  onClick={() => {
+                    hostRef.current?.setShowScores(!showScores);
+                    sound.click();
+                  }}
+                  title="Escolher se os pontos ficam visíveis durante a partida ou secretos até o Pódio Final"
+                >
+                  {showScores ? (
+                    <>
+                      <Eye size={15} /> Pontos visíveis na TV
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff size={15} /> Pontos ocultos (só no Pódio!)
+                    </>
+                  )}
+                </button>
               </div>
 
               {/* ADD GROUP / PARTICIPANT FORM */}
@@ -1019,6 +1042,7 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
 
     return (
       <GamePodium
+        theme={theme}
         title="Grande Campeão das 3 Pistas"
         subtitle={
           targetPoints > 0
@@ -1097,8 +1121,12 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
             <button className="btn btn-ghost btn-mini" onClick={() => setShowManager(true)}>
               <Database size={15} /> Pistas
             </button>
-            <button className="btn btn-ghost btn-mini" onClick={handleFinishGame} title="Encerrar jogo e mostrar Pódio Final">
-              <Flag size={15} /> Pódio
+            <button
+              className="btn btn-danger btn-mini"
+              onClick={handleFinishGame}
+              title="Encerrar jogo agora e subir o Pódio com os vencedores"
+            >
+              <Flag size={15} /> Encerrar Jogo
             </button>
             <button className="btn btn-ghost btn-mini" onClick={handleBackToLobby}>
               <Users size={15} /> Lobby
@@ -1349,8 +1377,9 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                       fontSize: '1.25rem',
                     }}
                   >
-                    🏆 META DE {targetPoints} PONTOS ATINGIDA POR {championReached.avatar}{' '}
-                    {championReached.name.toUpperCase()}!
+                    {showScores
+                      ? `🏆 META DE ${targetPoints} PONTOS ATINGIDA POR ${championReached.avatar} ${championReached.name.toUpperCase()}!`
+                      : `🏆 ALGUÉM ATINGIU A META DE ${targetPoints} PONTOS! HORA DE REVELAR O PÓDIO!`}
                   </div>
                 )}
               </div>
@@ -1414,7 +1443,13 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
 
         {targetPoints > 0 && (
           <div className="goal-sidebar-pill">
-            <Flag size={15} /> Meta para vencer: <strong>{targetPoints} pts</strong>
+            <Flag size={15} /> Meta: <strong>{targetPoints} pts</strong>
+            {!showScores && <span>· 🫣 Secreto</span>}
+          </div>
+        )}
+        {!showScores && targetPoints === 0 && (
+          <div className="goal-sidebar-pill">
+            <EyeOff size={15} /> Placar secreto até o Pódio!
           </div>
         )}
 
@@ -1478,19 +1513,25 @@ export const ThreeCluesGame: React.FC<Props> = ({ theme, pistas, onRefreshPistas
                   <div className="team-name-wrap">
                     <span style={{ fontSize: '1.35rem', lineHeight: 1 }}>{p.avatar}</span>
                     <span className="team-name" title={p.name}>
-                      {isLeading ? '👑 ' : ''}
+                      {showScores && isLeading ? '👑 ' : ''}
                       {p.name}
                     </span>
                   </div>
                   <span className="team-points">
-                    {pts}
-                    {targetPoints > 0 && (
-                      <span style={{ fontSize: '0.88rem', opacity: 0.65, fontWeight: 700 }}>/{targetPoints}</span>
+                    {showScores ? (
+                      <>
+                        {pts}
+                        {targetPoints > 0 && (
+                          <span style={{ fontSize: '0.88rem', opacity: 0.65, fontWeight: 700 }}>/{targetPoints}</span>
+                        )}
+                      </>
+                    ) : (
+                      <span style={{ fontSize: '1.15rem', opacity: 0.65 }}>🔒 ???</span>
                     )}
                   </span>
                 </div>
 
-                {targetPoints > 0 && (
+                {showScores && targetPoints > 0 && (
                   <div className="mini-goal-track">
                     <div
                       className="mini-goal-fill"

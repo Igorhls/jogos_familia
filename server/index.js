@@ -287,6 +287,7 @@ function serializeTribunalRoom(room) {
     phase: room.phase,
     roundNumber: room.roundNumber,
     targetRounds: typeof room.targetRounds === 'number' ? room.targetRounds : 10,
+    showScores: room.showScores !== false,
     currentQuestion: room.currentQuestion,
     players: room.players.map((p) => ({
       id: p.id,
@@ -327,6 +328,7 @@ function serializePistasRoom(room, forHost = false) {
     step: ps.step, // 0 | 1 | 2 | 3 | 4
     pointValues: ps.pointValues,
     targetPoints: typeof ps.targetPoints === 'number' ? ps.targetPoints : 50,
+    showScores: ps.showScores !== false,
     turnIndex: safeTurnIdx,
     currentTurnPlayerId: currentTurnPlayer ? currentTurnPlayer.id : null,
     pendingGuess: ps.pendingGuess,
@@ -379,6 +381,7 @@ io.on('connection', (socket) => {
       phase: 'lobby',
       roundNumber: 0,
       targetRounds: 10,
+      showScores: true,
       currentQuestion: null,
       players: [],
       votes: {},
@@ -539,6 +542,13 @@ io.on('connection', (socket) => {
     broadcastRoom(room);
   });
 
+  socket.on('host:set_show_scores', ({ code, showScores }) => {
+    const room = rooms.get(String(code || '').toUpperCase());
+    if (!room || room.gameType !== 'tribunal') return;
+    room.showScores = Boolean(showScores);
+    broadcastRoom(room);
+  });
+
   socket.on('host:finish_game', ({ code }) => {
     const room = rooms.get(String(code || '').toUpperCase());
     if (!room || room.gameType !== 'tribunal') return;
@@ -590,6 +600,7 @@ io.on('connection', (socket) => {
         step: 0,
         pointValues: [10, 6, 3],
         targetPoints: 50,
+        showScores: true,
         turnIndex: 0,
         roundStartTurnIndex: 0,
         pendingGuess: null,
@@ -670,7 +681,7 @@ io.on('connection', (socket) => {
     if (typeof callback === 'function') callback({ ok: true });
   });
 
-  socket.on('pistas:set_config', ({ code, pointValues, targetPoints }) => {
+  socket.on('pistas:set_config', ({ code, pointValues, targetPoints, showScores }) => {
     const room = rooms.get(String(code || '').toUpperCase());
     if (!room || room.gameType !== 'pistas') return;
     if (Array.isArray(pointValues) && pointValues.length === 3) {
@@ -678,6 +689,9 @@ io.on('connection', (socket) => {
     }
     if (typeof targetPoints === 'number') {
       room.pistas.targetPoints = Math.max(0, Math.min(1000, Math.floor(targetPoints)));
+    }
+    if (typeof showScores === 'boolean') {
+      room.pistas.showScores = showScores;
     }
     broadcastRoom(room);
   });

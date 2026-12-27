@@ -46,6 +46,7 @@ export interface HostCallbacks<T extends AnyRoomState> {
 export interface TribunalHostController {
   setTheme: (theme: ThemeMode) => void;
   setTargetRounds: (targetRounds: number) => void;
+  setShowScores: (showScores: boolean) => void;
   addGuest: (name: string, avatar: string) => Promise<{ ok: boolean; error?: string; player?: RoomPlayer }>;
   removePlayer: (playerId: string) => void;
   startRound: (question: TribunalQuestion) => Promise<{ ok: boolean; error?: string }>;
@@ -62,6 +63,7 @@ export interface PistasHostController {
   setPresenterName: (name: string) => void;
   setPointValues: (pointValues: [number, number, number]) => void;
   setTargetPoints: (targetPoints: number) => void;
+  setShowScores: (showScores: boolean) => void;
   addGuest: (name: string, avatar: string) => Promise<{ ok: boolean; error?: string; player?: RoomPlayer }>;
   removePlayer: (playerId: string) => void;
   startRound: (params: {
@@ -341,6 +343,10 @@ export function createTribunalHost(
         room.targetRounds = Math.max(0, Math.min(100, Math.floor(Number(targetRounds) || 0)));
         host.broadcastState();
       },
+      setShowScores: (showScores) => {
+        room.showScores = Boolean(showScores);
+        host.broadcastState();
+      },
       addGuest: async (name, avatar) => {
         const res = applyAddGuest(room, name, avatar);
         if (res.ok) host.broadcastState();
@@ -459,6 +465,9 @@ export function createTribunalHost(
     setTargetRounds: (targetRounds) => {
       if (roomCode) socket.emit('host:set_target_rounds', { code: roomCode, targetRounds });
     },
+    setShowScores: (showScores) => {
+      if (roomCode) socket.emit('host:set_show_scores', { code: roomCode, showScores });
+    },
     addGuest: (name, avatar) =>
       new Promise((resolve) => {
         socket.emit('host:add_guest', { code: roomCode, name, avatar }, resolve);
@@ -526,6 +535,10 @@ export function createPistasHost(
       },
       setTargetPoints: (targetPoints) => {
         room.targetPoints = Math.max(0, Math.min(1000, Math.floor(Number(targetPoints) || 0)));
+        host.broadcastState();
+      },
+      setShowScores: (showScores) => {
+        room.showScores = Boolean(showScores);
         host.broadcastState();
       },
       addGuest: async (name, avatar) => {
@@ -712,6 +725,9 @@ export function createPistasHost(
     },
     setTargetPoints: (targetPoints) => {
       if (roomCode) socket.emit('pistas:set_config', { code: roomCode, targetPoints });
+    },
+    setShowScores: (showScores) => {
+      if (roomCode) socket.emit('pistas:set_config', { code: roomCode, showScores });
     },
     addGuest: (name, avatar) =>
       new Promise((resolve) => {

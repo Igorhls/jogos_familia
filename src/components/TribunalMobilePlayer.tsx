@@ -251,7 +251,9 @@ export const TribunalMobilePlayer: React.FC<Props> = ({ initialRoomCode = '' }) 
                     color: '#a7f3d0',
                   }}
                 >
-                  🏆 {myPlayerRecord?.points || 0} pts
+                  {room.showScores || room.phase === 'finished'
+                    ? `🏆 ${myPlayerRecord?.points || 0} pts`
+                    : '🫣 Placar secreto'}
                 </span>
               )}
               <span
@@ -544,47 +546,63 @@ const PistasMobileContent: React.FC<PistasMobileProps> = ({
           )}
         </div>
 
-        <div
-          style={{
-            padding: 14,
-            borderRadius: 18,
-            background: 'rgba(255,255,255,0.06)',
-            border: '1px solid var(--border)',
-          }}
-        >
+        {room.showScores ? (
           <div
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              fontWeight: 800,
-              color: 'var(--accent-gold)',
-              marginBottom: 10,
+              padding: 14,
+              borderRadius: 18,
+              background: 'rgba(255,255,255,0.06)',
+              border: '1px solid var(--border)',
             }}
           >
-            <Trophy size={17} /> Placar Geral
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontWeight: 800,
+                color: 'var(--accent-gold)',
+                marginBottom: 10,
+              }}
+            >
+              <Trophy size={17} /> Placar Geral
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {sortedBoard.map((p, idx) => (
+                <div
+                  key={p.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontWeight: p.id === player.id ? 800 : 600,
+                    color: p.id === player.id ? 'var(--accent-gold)' : '#fff',
+                  }}
+                >
+                  <span>
+                    {idx === 0 && (p.points || 0) > 0 ? '👑 ' : `${idx + 1}. `}
+                    {p.avatar} {p.name}
+                  </span>
+                  <span>{p.points || 0} pts</span>
+                </div>
+              ))}
+            </div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {sortedBoard.map((p, idx) => (
-              <div
-                key={p.id}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  fontWeight: p.id === player.id ? 800 : 600,
-                  color: p.id === player.id ? 'var(--accent-gold)' : '#fff',
-                }}
-              >
-                <span>
-                  {idx === 0 && (p.points || 0) > 0 ? '👑 ' : `${idx + 1}. `}
-                  {p.avatar} {p.name}
-                </span>
-                <span>{p.points || 0} pts</span>
-              </div>
-            ))}
+        ) : (
+          <div
+            style={{
+              padding: 14,
+              borderRadius: 18,
+              background: 'rgba(255,255,255,0.06)',
+              border: '1px solid var(--border)',
+              textAlign: 'center',
+              color: 'var(--text-muted)',
+              fontWeight: 700,
+            }}
+          >
+            🫣 Placar secreto! Quem será que está ganhando? Só no Pódio Final!
           </div>
-        </div>
+        )}
 
         <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.95rem' }}>
           Aguarde a Apresentadora passar para a próxima rodada na TV 📺

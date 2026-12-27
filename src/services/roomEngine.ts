@@ -51,6 +51,7 @@ export interface InternalTribunalRoom {
   phase: 'lobby' | 'voting' | 'results' | 'finished';
   roundNumber: number;
   targetRounds: number;
+  showScores: boolean;
   currentQuestion: TribunalQuestion | null;
   players: RoomPlayer[];
   votes: Record<string, string>;
@@ -75,6 +76,7 @@ export interface InternalPistasRoom {
   step: 0 | 1 | 2 | 3 | 4;
   pointValues: [number, number, number];
   targetPoints: number;
+  showScores: boolean;
   turnIndex: number;
   roundStartTurnIndex: number;
   pendingGuess: PistasGuess | null;
@@ -94,6 +96,7 @@ export function createInternalTribunalRoom(theme: ThemeMode, code = generateRoom
     phase: 'lobby',
     roundNumber: 0,
     targetRounds: 10,
+    showScores: true,
     currentQuestion: null,
     players: [],
     votes: {},
@@ -119,6 +122,7 @@ export function createInternalPistasRoom(
     step: 0,
     pointValues: [10, 6, 3],
     targetPoints: 50,
+    showScores: true,
     turnIndex: 0,
     roundStartTurnIndex: 0,
     pendingGuess: null,
@@ -224,6 +228,7 @@ export function serializeRoom(room: InternalRoom, forHost = false): AnyRoomState
       phase: room.phase,
       roundNumber: room.roundNumber,
       targetRounds: typeof room.targetRounds === 'number' ? room.targetRounds : 10,
+      showScores: room.showScores !== false,
       currentQuestion: room.currentQuestion,
       players: room.players.map((p) => ({ ...p })),
       votedPlayerIds,
@@ -251,6 +256,7 @@ export function serializeRoom(room: InternalRoom, forHost = false): AnyRoomState
     step: room.step,
     pointValues: [...room.pointValues] as [number, number, number],
     targetPoints: typeof room.targetPoints === 'number' ? room.targetPoints : 50,
+    showScores: room.showScores !== false,
     turnIndex: safeTurnIdx,
     currentTurnPlayerId: currentTurnPlayer ? currentTurnPlayer.id : null,
     pendingGuess: room.pendingGuess,

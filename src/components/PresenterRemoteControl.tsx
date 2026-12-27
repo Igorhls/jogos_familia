@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Eye,
+  EyeOff,
   Flag,
   Lock,
   LogOut,
@@ -405,6 +406,26 @@ export const PresenterRemoteControl: React.FC<Props> = ({ initialRoomCode = '' }
                 </div>
 
                 <div>
+                  <label className="field-label">Placar na TV durante o jogo</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <button
+                      type="button"
+                      className={`btn btn-mini ${room.showScores ? 'btn-gold' : 'btn-ghost'}`}
+                      onClick={() => dispatch({ type: 'set_show_scores', showScores: true })}
+                    >
+                      <Eye size={15} /> Mostrar pontos
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-mini ${!room.showScores ? 'btn-primary' : 'btn-ghost'}`}
+                      onClick={() => dispatch({ type: 'set_show_scores', showScores: false })}
+                    >
+                      <EyeOff size={15} /> Só no Pódio!
+                    </button>
+                  </div>
+                </div>
+
+                <div>
                   <label className="field-label">
                     Participantes / Grupos ({room.players.length})
                   </label>
@@ -726,8 +747,8 @@ export const PresenterRemoteControl: React.FC<Props> = ({ initialRoomCode = '' }
                     <button className="btn btn-ghost btn-mini" onClick={() => dispatch({ type: 'prev_step' })}>
                       <ArrowLeft size={15} /> Voltar
                     </button>
-                    <button className="btn btn-ghost btn-mini" onClick={() => dispatch({ type: 'finish_game' })}>
-                      <Flag size={15} /> Encerrar / Pódio
+                    <button className="btn btn-danger btn-mini" onClick={() => dispatch({ type: 'finish_game' })}>
+                      <Flag size={15} /> Encerrar Jogo
                     </button>
                     <button className="btn btn-ghost btn-mini" onClick={() => dispatch({ type: 'back_to_lobby' })}>
                       <Users size={15} /> Lobby

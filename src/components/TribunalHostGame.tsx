@@ -4,6 +4,8 @@ import {
   ArrowRight,
   Check,
   Database,
+  Eye,
+  EyeOff,
   Flag,
   Gavel,
   Plus,
@@ -190,9 +192,6 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
     if (!room || !hostRef.current) return;
     setRevealingSuspense(false);
     hostRef.current.finishGame();
-    sound.winner();
-    fireCelebration(theme);
-    setTimeout(() => fireCelebration(theme), 450);
   };
 
   const handleNewMatch = () => {
@@ -406,6 +405,25 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
                   title="Quantidade personalizada de rodadas (0 = livre)"
                 />
               </div>
+              <button
+                type="button"
+                className={`btn btn-mini ${room.showScores ? 'btn-ghost' : 'btn-primary'}`}
+                onClick={() => {
+                  hostRef.current?.setShowScores(!room.showScores);
+                  sound.click();
+                }}
+                title="Escolher se a contagem de votos/pontos aparece durante o jogo ou fica oculta até o Pódio"
+              >
+                {room.showScores ? (
+                  <>
+                    <Eye size={15} /> Pontos/votos visíveis
+                  </>
+                ) : (
+                  <>
+                    <EyeOff size={15} /> Pontos ocultos até o Pódio
+                  </>
+                )}
+              </button>
             </div>
 
             {room.players.length === 0 ? (
@@ -544,6 +562,11 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
             <button className="btn btn-ghost" onClick={() => setShowManager(true)}>
               <Database size={16} /> Trocar / Escolher Pergunta
             </button>
+            {room.roundNumber > 1 && (
+              <button className="btn btn-danger" onClick={handleFinishGame} title="Encerrar jogo e mostrar o Pódio Final">
+                <Flag size={16} /> Encerrar Jogo
+              </button>
+            )}
             <button className="btn btn-ghost" onClick={handleBackToLobby}>
               <Users size={16} /> Lobby ({room.players.length})
             </button>
@@ -637,6 +660,7 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
 
     return (
       <GamePodium
+        theme={theme}
         title="Grande Campeão da Resenha da Família"
         subtitle={`Tribunal encerrado após ${room.roundNumber} ${room.roundNumber === 1 ? 'julgamento' : 'julgamentos'}!`}
         entries={entries}
@@ -667,8 +691,8 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
           <button className="btn btn-ghost" onClick={() => setShowManager(true)}>
             <Database size={16} /> Escolher Pergunta
           </button>
-          <button className="btn btn-ghost" onClick={handleFinishGame} title="Encerrar e exibir o Pódio Final">
-            <Flag size={16} /> Pódio Final
+          <button className="btn btn-danger" onClick={handleFinishGame} title="Encerrar jogo agora e subir o Pódio Final">
+            <Flag size={16} /> Encerrar Jogo
           </button>
           <button className="btn btn-ghost" onClick={handleBackToLobby}>
             <Users size={16} /> Lobby
@@ -713,10 +737,12 @@ export const TribunalHostGame: React.FC<Props> = ({ theme, perguntas, onRefreshP
                     <span style={{ fontSize: '2rem' }}>{entry.player.avatar}</span>
                     <span>{entry.player.name}</span>
                   </div>
-                  <div className="result-vote-count">
-                    {entry.votes} {entry.votes === 1 ? 'voto' : 'votos'}{' '}
-                    <span style={{ fontSize: '1.05rem', opacity: 0.78 }}>({entry.percentage}%)</span>
-                  </div>
+                  {room.showScores && (
+                    <div className="result-vote-count">
+                      {entry.votes} {entry.votes === 1 ? 'voto' : 'votos'}{' '}
+                      <span style={{ fontSize: '1.05rem', opacity: 0.78 }}>({entry.percentage}%)</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="result-bar-track">

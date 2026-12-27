@@ -930,19 +930,40 @@ body,
   min-width: 190px;
   max-width: 260px;
   flex: 1;
-  animation: popIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.podium-col.rank-1 {
-  animation-delay: 0.15s;
+.podium-col.podium-hidden {
+  opacity: 0;
+  transform: translateY(70px) scale(0.85);
+  pointer-events: none;
 }
 
-.podium-col.rank-2 {
-  animation-delay: 0.05s;
+.podium-col.podium-visible {
+  animation: podiumRise 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-.podium-col.rank-3 {
-  animation-delay: 0.25s;
+@keyframes podiumRise {
+  0% {
+    opacity: 0;
+    transform: translateY(80px) scale(0.82);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.podium-suspense-banner {
+  text-align: center;
+  padding: 26px 24px;
+  border-radius: 26px;
+  background: linear-gradient(135deg, rgba(255, 209, 59, 0.2), rgba(255, 46, 136, 0.2));
+  border: 2px solid var(--border-glow);
+  animation: pulseGlow 1.5s ease-in-out infinite;
 }
 
 .podium-crown {
